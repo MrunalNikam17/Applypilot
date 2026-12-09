@@ -1,0 +1,23 @@
+{
+  "jobs": [
+    {
+      "id": "ash-3001",
+      "title": "Applied AI Research Scientist",
+      "isListed": true,
+      "isRemote": false,
+      "workplaceType": "Hybrid",
+      "department": "Research",
+      "location": "San Francisco, CA",
+      "publishedAt": "2026-11-20T12:30:00Z",
+      "jobUrl": "https://jobs.ashbyhq.com/acme/ash-3001",
+      "descriptionPlain": "Work on LLM fine-tuning, RLHF, PyTorch, and vLLM. Minimum 2+ years research experience."
+    },
+    {
+      "id": "ash-3002",
+      "title": "Hidden Draft Role",
+      "isListed": false,
+      "jobUrl": "https://jobs.ashbyhq.com/acme/ash-3002",
+      "descriptionPlain": "Unlisted."
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+[
+  {
+    "id": "lev-2001",
+    "text": "Senior Backend Software Engineer",
+    "hostedUrl": "https://jobs.lever.co/acme/lev-2001",
+    "workplaceType": "remote",
+    "createdAt": 1763200000000,
+    "categories": {
+      "department": "Engineering",
+      "team": "Platform",
+      "location": "Remote - India"
+    },
+    "descriptionPlain": "Build scalable distributed APIs using Go, PostgreSQL, Redis, and Kubernetes.",
+    "lists": [
+      {
+        "text": "Requirements",
+        "content": "<ul><li>4-6 years of backend engineering experience</li><li>Strong Python or Go and SQL</li></ul>"
+      },
+      {
+        "text": "Nice to Have",
+        "content": "<ul><li>Kafka and Terraform</li></ul>"
+      }
+    ]
+  },
+  {
+    "id": "lev-2002",
+    "text": "People Partner",
+    "hostedUrl": "https://jobs.lever.co/acme/lev-2002",
+    "categories": {"department": "HR", "location": "London"},
+    "descriptionPlain": "Support hiring managers."
+  }
+]

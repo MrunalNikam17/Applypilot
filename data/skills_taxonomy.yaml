@@ -1,0 +1,961 @@
+skills:
+  # --- Programming Languages ---
+  - canonical: Python
+    category: languages
+    aliases: [python3, py, python 3]
+  - canonical: C++
+    category: languages
+    aliases: [cpp, c plus plus]
+  - canonical: C
+    category: languages
+    aliases: [c programming, ansi c]
+  - canonical: Java
+    category: languages
+    aliases: [java 8, java 11, java 17, java 21, jdk, jvm]
+  - canonical: Go
+    category: languages
+    aliases: [golang, go lang]
+  - canonical: Rust
+    category: languages
+    aliases: [rust-lang, rustlang]
+  - canonical: TypeScript
+    category: languages
+    aliases: [ts]
+  - canonical: JavaScript
+    category: languages
+    aliases: [js, ecmascript, es6]
+  - canonical: SQL
+    category: languages
+    aliases: [structured query language, t-sql, pl/sql, ansi sql]
+  - canonical: Bash
+    category: languages
+    aliases: [shell scripting, shell, zsh, sh]
+  - canonical: Scala
+    category: languages
+    aliases: []
+  - canonical: R
+    category: languages
+    aliases: [r language, r programming]
+  - canonical: CUDA
+    category: languages
+    aliases: [cuda c, nvidia cuda]
+  - canonical: Kotlin
+    category: languages
+    aliases: []
+  - canonical: Swift
+    category: languages
+    aliases: []
+  - canonical: C#
+    category: languages
+    aliases: [csharp, c sharp]
+  - canonical: Ruby
+    category: languages
+    aliases: []
+  - canonical: PHP
+    category: languages
+    aliases: []
+  - canonical: Julia
+    category: languages
+    aliases: []
+  - canonical: MATLAB
+    category: languages
+    aliases: []
+  - canonical: PowerShell
+    category: languages
+    aliases: [pwsh]
+  - canonical: HTML
+    category: languages
+    aliases: [html5]
+  - canonical: CSS
+    category: languages
+    aliases: [css3]
+
+  # --- Machine Learning & Deep Learning ---
+  - canonical: PyTorch
+    category: ml_dl
+    aliases: [torch, pytorch lightning, lightning]
+  - canonical: TensorFlow
+    category: ml_dl
+    aliases: [tf, tensorflow 2, tf2]
+  - canonical: JAX
+    category: ml_dl
+    aliases: [google jax, flax, optax]
+  - canonical: Keras
+    category: ml_dl
+    aliases: []
+  - canonical: scikit-learn
+    category: ml_dl
+    aliases: [sklearn, scikit learn]
+  - canonical: XGBoost
+    category: ml_dl
+    aliases: [xg boost]
+  - canonical: LightGBM
+    category: ml_dl
+    aliases: [lgbm, light gbm]
+  - canonical: CatBoost
+    category: ml_dl
+    aliases: []
+  - canonical: Deep Learning
+    category: ml_dl
+    aliases: [neural networks, dnn, ann, deep neural networks]
+  - canonical: Machine Learning
+    category: ml_dl
+    aliases: [supervised learning, unsupervised learning, classical ml]
+    exact_case_aliases: [ML]
+  - canonical: Reinforcement Learning
+    category: ml_dl
+    aliases: [deep reinforcement learning, ppo, dqn, multi-armed bandits]
+  - canonical: Transformers
+    category: ml_dl
+    aliases: [transformer architecture, self-attention, attention mechanism]
+  - canonical: Hugging Face
+    category: ml_dl
+    aliases: [huggingface, hf, hugging face transformers, huggingface transformers]
+  - canonical: ONNX
+    category: ml_dl
+    aliases: [onnx runtime, onnxruntime]
+  - canonical: TensorRT
+    category: ml_dl
+    aliases: [nvidia tensorrt, trt]
+  - canonical: Triton Inference Server
+    category: ml_dl
+    aliases: [triton server, nvidia triton]
+  - canonical: vLLM
+    category: ml_dl
+    aliases: [v-llm]
+  - canonical: Graph Neural Networks
+    category: ml_dl
+    aliases: [gnn, pytorch geometric, pyg, dgl]
+  - canonical: Time Series Forecasting
+    category: ml_dl
+    aliases: [time series, prophet, arima, forecasting]
+  - canonical: Recommendation Systems
+    category: ml_dl
+    aliases: [recommender systems, recsys, collaborative filtering, matrix factorization]
+  - canonical: Anomaly Detection
+    category: ml_dl
+    aliases: [outlier detection, fraud detection models]
+  - canonical: Feature Engineering
+    category: ml_dl
+    aliases: [feature selection, feature extraction]
+  - canonical: Hyperparameter Tuning
+    category: ml_dl
+    aliases: [optuna, hyperopt, hpo]
+  - canonical: Distributed Training
+    category: ml_dl
+    aliases: [ddp, fsdp, deepspeed, megatron-lm, horovod, multi-gpu training]
+  - canonical: Model Quantization
+    category: ml_dl
+    aliases: [quantization, awq, gptq, bitsandbytes, int8, int4, fp8]
+  - canonical: Knowledge Distillation
+    category: ml_dl
+    aliases: [model distillation, pruning]
+  - canonical: Transfer Learning
+    category: ml_dl
+    aliases: []
+  - canonical: Statistics
+    category: ml_dl
+    aliases: [statistical modeling, hypothesis testing, probability, bayesian statistics]
+  - canonical: Linear Algebra
+    category: ml_dl
+    aliases: [matrix calculus, optimization]
+  - canonical: Explainable AI
+    category: ml_dl
+    aliases: [xai, shap, lime, model interpretability]
+  - canonical: AutoML
+    category: ml_dl
+    aliases: [neural architecture search]
+  - canonical: Multimodal Learning
+    category: ml_dl
+    aliases: [multimodal, vision-language models, vlm, clip]
+
+  # --- LLMs & Generative AI ---
+  - canonical: Large Language Models
+    category: llm_genai
+    aliases: [llm, llms, foundation models, generative ai, genai]
+  - canonical: RAG
+    category: llm_genai
+    aliases: [retrieval augmented generation, retrieval-augmented generation, hybrid rag, graphrag]
+  - canonical: LangChain
+    category: llm_genai
+    aliases: [lang chain]
+  - canonical: LangGraph
+    category: llm_genai
+    aliases: [lang graph]
+  - canonical: LlamaIndex
+    category: llm_genai
+    aliases: [llama index, gpt index]
+  - canonical: AI Agents
+    category: llm_genai
+    aliases: [llm agents, agentic workflows, agentic ai, multi-agent systems, crewai, autogen]
+  - canonical: Prompt Engineering
+    category: llm_genai
+    aliases: [prompting, chain-of-thought, few-shot prompting, structured outputs]
+  - canonical: Fine-Tuning
+    category: llm_genai
+    aliases: [fine tuning, sft, supervised fine-tuning, instruction tuning]
+  - canonical: PEFT
+    category: llm_genai
+    aliases: [lora, qlora, parameter efficient fine tuning]
+  - canonical: RLHF
+    category: llm_genai
+    aliases: [dpo, preference optimization, alignment, Constitutional AI]
+  - canonical: OpenAI API
+    category: llm_genai
+    aliases: [openai, gpt-4, gpt-4o, chatgpt api]
+  - canonical: Anthropic Claude
+    category: llm_genai
+    aliases: [claude api, anthropic]
+  - canonical: Gemini API
+    category: llm_genai
+    aliases: [google gemini, vertex ai gemini]
+  - canonical: Groq
+    category: llm_genai
+    aliases: [groq api, groqcloud]
+  - canonical: Ollama
+    category: llm_genai
+    aliases: [llama.cpp, llamacpp, gguf]
+  - canonical: Sentence Transformers
+    category: llm_genai
+    aliases: [sentence-transformers, sbert, bge, e5 embeddings]
+  - canonical: Text Embeddings
+    category: llm_genai
+    aliases: [embeddings, vector embeddings, dense retrieval]
+  - canonical: Reranking
+    category: llm_genai
+    aliases: [cross-encoder, cross encoder, bge-reranker, cohere rerank]
+  - canonical: Tool Calling
+    category: llm_genai
+    aliases: [function calling, mcp, model context protocol]
+  - canonical: Guardrails
+    category: llm_genai
+    aliases: [llm guardrails, nemo guardrails, hallucination detection, groundedness]
+  - canonical: LLM Evaluation
+    category: llm_genai
+    aliases: [ragas, deepeval, trulens, llm-as-a-judge, evals]
+  - canonical: Context Engineering
+    category: llm_genai
+    aliases: [context window optimization, chunking]
+  - canonical: DSPy
+    category: llm_genai
+    aliases: []
+  - canonical: LiteLLM
+    category: llm_genai
+    aliases: [lite llm]
+  - canonical: Bedrock
+    category: llm_genai
+    aliases: [aws bedrock, amazon bedrock]
+  - canonical: Vertex AI
+    category: llm_genai
+    aliases: [google vertex ai]
+  - canonical: Azure OpenAI
+    category: llm_genai
+    aliases: [azure ai foundry]
+
+  # --- NLP, Computer Vision & Speech ---
+  - canonical: NLP
+    category: nlp_cv_speech
+    aliases: [natural language processing, computational linguistics]
+  - canonical: Information Retrieval
+    category: nlp_cv_speech
+    aliases: [search ranking, ndcg, learning to rank, ltr, semantic search]
+  - canonical: Named Entity Recognition
+    category: nlp_cv_speech
+    aliases: [ner, entity extraction, information extraction]
+  - canonical: Text Classification
+    category: nlp_cv_speech
+    aliases: [sentiment analysis, topic modeling]
+  - canonical: Question Answering
+    category: nlp_cv_speech
+    aliases: [extractive qa, summarization]
+  - canonical: spaCy
+    category: nlp_cv_speech
+    aliases: []
+  - canonical: NLTK
+    category: nlp_cv_speech
+    aliases: []
+  - canonical: BERT
+    category: nlp_cv_speech
+    aliases: [roberta, deberta, encoder models]
+  - canonical: Tokenization
+    category: nlp_cv_speech
+    aliases: [bpe, sentencepiece, tiktoken]
+  - canonical: Computer Vision
+    category: nlp_cv_speech
+    aliases: [image processing, visual recognition]
+    exact_case_aliases: [CV]
+  - canonical: OpenCV
+    category: nlp_cv_speech
+    aliases: [cv2]
+  - canonical: Object Detection
+    category: nlp_cv_speech
+    aliases: [yolo, yolov8, faster r-cnn, detr]
+  - canonical: Image Segmentation
+    category: nlp_cv_speech
+    aliases: [semantic segmentation, instance segmentation, sam, segment anything]
+  - canonical: OCR
+    category: nlp_cv_speech
+    aliases: [optical character recognition, tesseract, paddleocr]
+  - canonical: Diffusion Models
+    category: nlp_cv_speech
+    aliases: [stable diffusion, flux, controlnet]
+  - canonical: Vision Transformers
+    category: nlp_cv_speech
+    aliases: [vit, dinov2, swin transformer]
+  - canonical: Speech Recognition
+    category: nlp_cv_speech
+    aliases: [asr, whisper, automatic speech recognition, speech-to-text, stt]
+  - canonical: Text-to-Speech
+    category: nlp_cv_speech
+    aliases: [tts, voice synthesis]
+  - canonical: Audio Processing
+    category: nlp_cv_speech
+    aliases: [librosa, torchaudio, signal processing]
+  - canonical: Video Understanding
+    category: nlp_cv_speech
+    aliases: [video analytics, action recognition]
+  - canonical: 3D Vision
+    category: nlp_cv_speech
+    aliases: [point clouds, nerf, gaussian splatting, slam]
+
+  # --- Vector Databases & Search ---
+  - canonical: pgvector
+    category: vector_search
+    aliases: [pg_vector, postgres vector]
+  - canonical: FAISS
+    category: vector_search
+    aliases: [facebook ai similarity search]
+  - canonical: Pinecone
+    category: vector_search
+    aliases: []
+  - canonical: Qdrant
+    category: vector_search
+    aliases: []
+  - canonical: Milvus
+    category: vector_search
+    aliases: []
+  - canonical: Weaviate
+    category: vector_search
+    aliases: []
+  - canonical: Chroma
+    category: vector_search
+    aliases: [chromadb]
+  - canonical: BM25
+    category: vector_search
+    aliases: [rank_bm25, okapi bm25, lexical search]
+  - canonical: Hybrid Search
+    category: vector_search
+    aliases: [reciprocal rank fusion, rrf, sparse-dense search]
+  - canonical: Elasticsearch
+    category: vector_search
+    aliases: [elastic search, elk]
+  - canonical: OpenSearch
+    category: vector_search
+    aliases: []
+  - canonical: Apache Solr
+    category: vector_search
+    aliases: [solr]
+  - canonical: LanceDB
+    category: vector_search
+    aliases: []
+
+  # --- Data Engineering & Analytics ---
+  - canonical: Pandas
+    category: data_eng
+    aliases: []
+  - canonical: NumPy
+    category: data_eng
+    aliases: []
+  - canonical: SciPy
+    category: data_eng
+    aliases: []
+  - canonical: Polars
+    category: data_eng
+    aliases: []
+  - canonical: PySpark
+    category: data_eng
+    aliases: [apache spark, spark, spark sql]
+  - canonical: Apache Kafka
+    category: data_eng
+    aliases: [kafka, kafka streams, confluent]
+  - canonical: Apache Flink
+    category: data_eng
+    aliases: [flink, pyflink]
+  - canonical: Apache Airflow
+    category: data_eng
+    aliases: [airflow]
+  - canonical: Dagster
+    category: data_eng
+    aliases: []
+  - canonical: Prefect
+    category: data_eng
+    aliases: []
+  - canonical: dbt
+    category: data_eng
+    aliases: [data build tool]
+  - canonical: Snowflake
+    category: data_eng
+    aliases: []
+  - canonical: BigQuery
+    category: data_eng
+    aliases: [google bigquery]
+  - canonical: Databricks
+    category: data_eng
+    aliases: [delta lake, unity catalog]
+  - canonical: DuckDB
+    category: data_eng
+    aliases: []
+  - canonical: Apache Iceberg
+    category: data_eng
+    aliases: [iceberg]
+  - canonical: Parquet
+    category: data_eng
+    aliases: [apache arrow, arrow]
+  - canonical: ETL
+    category: data_eng
+    aliases: [elt, data pipelines, data ingestion]
+  - canonical: Data Warehousing
+    category: data_eng
+    aliases: [data warehouse, data modeling, star schema]
+  - canonical: Data Lakehouse
+    category: data_eng
+    aliases: [data lake]
+  - canonical: Feature Store
+    category: data_eng
+    aliases: [feast, tecton]
+  - canonical: Great Expectations
+    category: data_eng
+    aliases: [data quality]
+  - canonical: Matplotlib
+    category: data_eng
+    aliases: [seaborn, plotly]
+  - canonical: Jupyter
+    category: data_eng
+    aliases: [jupyterlab, jupyter notebook]
+  - canonical: Tableau
+    category: data_eng
+    aliases: []
+  - canonical: Power BI
+    category: data_eng
+    aliases: [powerbi]
+  - canonical: Apache Beam
+    category: data_eng
+    aliases: [dataflow]
+  - canonical: Trino
+    category: data_eng
+    aliases: [presto]
+
+  # --- Backend & APIs ---
+  - canonical: FastAPI
+    category: backend_api
+    aliases: [fast api]
+  - canonical: Django
+    category: backend_api
+    aliases: [django rest framework, drf]
+  - canonical: Flask
+    category: backend_api
+    aliases: []
+  - canonical: Pydantic
+    category: backend_api
+    aliases: [pydantic v2]
+  - canonical: SQLAlchemy
+    category: backend_api
+    aliases: [sql alchemy]
+  - canonical: Alembic
+    category: backend_api
+    aliases: []
+  - canonical: Celery
+    category: backend_api
+    aliases: [task queues, dramatiq, rq]
+  - canonical: Node.js
+    category: backend_api
+    aliases: [nodejs, node js]
+  - canonical: Express.js
+    category: backend_api
+    aliases: [express, expressjs]
+  - canonical: NestJS
+    category: backend_api
+    aliases: [nest.js]
+  - canonical: Spring Boot
+    category: backend_api
+    aliases: [spring, spring framework]
+  - canonical: .NET
+    category: backend_api
+    aliases: [asp.net, dotnet, asp.net core]
+  - canonical: Ruby on Rails
+    category: backend_api
+    aliases: [rails]
+  - canonical: GraphQL
+    category: backend_api
+    aliases: [apollo graphql]
+  - canonical: gRPC
+    category: backend_api
+    aliases: [protobuf, protocol buffers]
+  - canonical: REST API
+    category: backend_api
+    aliases: [restful apis, rest apis, restful, openapi, swagger]
+  - canonical: WebSockets
+    category: backend_api
+    aliases: [websocket, socket.io]
+  - canonical: Microservices
+    category: backend_api
+    aliases: [service-oriented architecture, event-driven architecture]
+  - canonical: RabbitMQ
+    category: backend_api
+    aliases: [amqp]
+  - canonical: NATS
+    category: backend_api
+    aliases: []
+  - canonical: Authentication
+    category: backend_api
+    aliases: [oauth2, oauth, jwt, oidc, sso, rbac]
+  - canonical: Playwright
+    category: backend_api
+    aliases: [browser automation]
+  - canonical: Selenium
+    category: backend_api
+    aliases: []
+  - canonical: Pytest
+    category: backend_api
+    aliases: [unit testing, integration testing, tdd]
+  - canonical: Asyncio
+    category: backend_api
+    aliases: [asynchronous programming, async/await, httpx, aiohttp]
+  - canonical: Streamlit
+    category: backend_api
+    aliases: []
+  - canonical: Gradio
+    category: backend_api
+    aliases: []
+
+  # --- Databases & Storage ---
+  - canonical: PostgreSQL
+    category: databases
+    aliases: [postgres, psql, postgre sql]
+    exact_case_aliases: [PG]
+  - canonical: MySQL
+    category: databases
+    aliases: [mariadb]
+  - canonical: Redis
+    category: databases
+    aliases: [valkey, elasticache]
+  - canonical: MongoDB
+    category: databases
+    aliases: [mongo]
+  - canonical: Cassandra
+    category: databases
+    aliases: [apache cassandra]
+  - canonical: DynamoDB
+    category: databases
+    aliases: [aws dynamodb]
+  - canonical: ClickHouse
+    category: databases
+    aliases: [click house]
+  - canonical: SQLite
+    category: databases
+    aliases: []
+  - canonical: Neo4j
+    category: databases
+    aliases: [graph database, cypher]
+  - canonical: Supabase
+    category: databases
+    aliases: []
+  - canonical: Firebase
+    category: databases
+    aliases: [firestore]
+  - canonical: Amazon S3
+    category: databases
+    aliases: [s3, object storage, minio]
+  - canonical: TimescaleDB
+    category: databases
+    aliases: [influxdb]
+  - canonical: Prisma
+    category: databases
+    aliases: []
+  - canonical: CockroachDB
+    category: databases
+    aliases: []
+
+  # --- Cloud, DevOps & Observability ---
+  - canonical: Docker
+    category: cloud_devops
+    aliases: [docker compose, dockerfile, containers, containerization]
+  - canonical: Kubernetes
+    category: cloud_devops
+    aliases: [k8s, helm, eks, gke, aks]
+  - canonical: AWS
+    category: cloud_devops
+    aliases: [amazon web services, ec2, ecs, iam]
+  - canonical: GCP
+    category: cloud_devops
+    aliases: [google cloud, google cloud platform, cloud run]
+  - canonical: Azure
+    category: cloud_devops
+    aliases: [microsoft azure]
+  - canonical: Terraform
+    category: cloud_devops
+    aliases: [opentofu, infrastructure as code, iac, pulumi]
+  - canonical: Git
+    category: cloud_devops
+    aliases: [github, gitlab, bitbucket]
+  - canonical: GitHub Actions
+    category: cloud_devops
+    aliases: [gh actions]
+  - canonical: CI/CD
+    category: cloud_devops
+    aliases: [cicd, continuous integration, continuous deployment, jenkins, circleci]
+  - canonical: Linux
+    category: cloud_devops
+    aliases: [ubuntu, debian, unix]
+  - canonical: Nginx
+    category: cloud_devops
+    aliases: [reverse proxy, caddy, traefik]
+  - canonical: Prometheus
+    category: cloud_devops
+    aliases: []
+  - canonical: Grafana
+    category: cloud_devops
+    aliases: [loki]
+  - canonical: OpenTelemetry
+    category: cloud_devops
+    aliases: [otel, distributed tracing]
+  - canonical: Langfuse
+    category: cloud_devops
+    aliases: [langsmith, arize phoenix]
+  - canonical: Datadog
+    category: cloud_devops
+    aliases: [new relic, sentry]
+  - canonical: Serverless
+    category: cloud_devops
+    aliases: [aws lambda, cloud functions, faas]
+  - canonical: Vercel
+    category: cloud_devops
+    aliases: []
+  - canonical: Cloudflare
+    category: cloud_devops
+    aliases: [cloudflare workers]
+  - canonical: Ansible
+    category: cloud_devops
+    aliases: []
+  - canonical: GPU Computing
+    category: cloud_devops
+    aliases: [a100, h100, gpu optimization, runpod, triton]
+  - canonical: Security
+    category: cloud_devops
+    aliases: [appsec, devsecops, encryption, tls]
+
+  # --- Frontend ---
+  - canonical: React
+    category: frontend
+    aliases: [reactjs, react.js]
+  - canonical: Next.js
+    category: frontend
+    aliases: [nextjs]
+  - canonical: Vue.js
+    category: frontend
+    aliases: [vue, vuejs, nuxt]
+  - canonical: Angular
+    category: frontend
+    aliases: []
+  - canonical: Vite
+    category: frontend
+    aliases: []
+  - canonical: Tailwind CSS
+    category: frontend
+    aliases: [tailwindcss, tailwind]
+  - canonical: Redux
+    category: frontend
+    aliases: [redux toolkit]
+  - canonical: Zustand
+    category: frontend
+    aliases: []
+  - canonical: React Query
+    category: frontend
+    aliases: [tanstack query]
+  - canonical: Svelte
+    category: frontend
+    aliases: [sveltekit]
+  - canonical: Figma
+    category: frontend
+    aliases: []
+  - canonical: Webpack
+    category: frontend
+    aliases: [esbuild, turbopack]
+  - canonical: Jest
+    category: frontend
+    aliases: [vitest, react testing library]
+  - canonical: D3.js
+    category: frontend
+    aliases: [d3, recharts]
+
+  # --- MLOps & Production ML ---
+  - canonical: MLOps
+    category: mlops_eval
+    aliases: [ml ops, ml pipelines, ml infrastructure]
+  - canonical: MLflow
+    category: mlops_eval
+    aliases: [ml flow]
+  - canonical: Weights & Biases
+    category: mlops_eval
+    aliases: [wandb, w&b]
+  - canonical: DVC
+    category: mlops_eval
+    aliases: [data version control]
+  - canonical: BentoML
+    category: mlops_eval
+    aliases: []
+  - canonical: Ray
+    category: mlops_eval
+    aliases: [ray serve, ray train, anyscale]
+  - canonical: Kubeflow
+    category: mlops_eval
+    aliases: []
+  - canonical: SageMaker
+    category: mlops_eval
+    aliases: [aws sagemaker]
+  - canonical: Model Serving
+    category: mlops_eval
+    aliases: [inference optimization, torchserve, kserve, tgi]
+  - canonical: A/B Testing
+    category: mlops_eval
+    aliases: [ab testing, experimentation, online evaluation]
+  - canonical: Data Drift Monitoring
+    category: mlops_eval
+    aliases: [model monitoring, evidently]
+  - canonical: Synthetic Data
+    category: mlops_eval
+    aliases: [data augmentation, data annotation, human-in-the-loop]
+
+  # --- CS Fundamentals & Engineering Practices ---
+  - canonical: Data Structures & Algorithms
+    category: cs_fundamentals
+    aliases: [dsa, data structures, algorithms, problem solving]
+  - canonical: System Design
+    category: cs_fundamentals
+    aliases: [high-level design, low-level design, hld, lld, scalable systems]
+  - canonical: Distributed Systems
+    category: cs_fundamentals
+    aliases: [consensus, raft, paxos, replication, sharding, cap theorem]
+  - canonical: Object-Oriented Programming
+    category: cs_fundamentals
+    aliases: [oop, design patterns, solid principles]
+  - canonical: Concurrency
+    category: cs_fundamentals
+    aliases: [multithreading, multiprocessing, parallelism]
+  - canonical: Operating Systems
+    category: cs_fundamentals
+    aliases: [os internals, memory management, processes]
+  - canonical: Computer Networks
+    category: cs_fundamentals
+    aliases: [tcp/ip, http, dns, networking]
+  - canonical: Database Internals
+    category: cs_fundamentals
+    aliases: [indexing, query optimization, transactions, acid]
+  - canonical: Caching
+    category: cs_fundamentals
+    aliases: [memcached, cdn, cache invalidation]
+  - canonical: API Design
+    category: cs_fundamentals
+    aliases: [rate limiting, idempotency, pagination]
+  - canonical: Agile
+    category: cs_fundamentals
+    aliases: [scrum, code review]
+  - canonical: Testing & QA
+    category: cs_fundamentals
+    aliases: [e2e testing, load testing, locust, k6, cypress]
+
+  # --- Additional ML/AI Tooling & Infrastructure ---
+  - canonical: FlashAttention
+    category: ml_dl
+    aliases: [flash attention, flash-attention]
+  - canonical: SGLang
+    category: llm_genai
+    aliases: [sg-lang]
+  - canonical: Pydantic AI
+    category: llm_genai
+    aliases: [pydantic-ai]
+  - canonical: TorchScript
+    category: ml_dl
+    aliases: [torch script, torch.compile]
+  - canonical: Pillow
+    category: nlp_cv_speech
+    aliases: [pil]
+  - canonical: scikit-image
+    category: nlp_cv_speech
+    aliases: [skimage]
+  - canonical: Embeddings Indexing
+    category: vector_search
+    aliases: [hnsw, ivfflat, ann search, approximate nearest neighbor]
+  - canonical: Semantic Caching
+    category: vector_search
+    aliases: [prompt caching, llm caching]
+
+  # --- Additional Python & Backend Tooling ---
+  - canonical: uv
+    category: backend_api
+    aliases: [astral uv]
+  - canonical: Poetry
+    category: backend_api
+    aliases: [python poetry]
+  - canonical: Typer
+    category: backend_api
+    aliases: [python click, cli development]
+  - canonical: Ruff
+    category: backend_api
+    aliases: [flake8, black, isort]
+  - canonical: Mypy
+    category: backend_api
+    aliases: [static typing, pyright]
+  - canonical: Gunicorn
+    category: backend_api
+    aliases: [uvicorn, asgi, wsgi]
+  - canonical: Boto3
+    category: backend_api
+    aliases: [aws sdk]
+  - canonical: Webhooks
+    category: backend_api
+    aliases: [webhook]
+  - canonical: Postman
+    category: backend_api
+    aliases: [insomnia, api testing]
+
+  # --- Additional Data & Cloud Infrastructure ---
+  - canonical: Apache Hadoop
+    category: data_eng
+    aliases: [hadoop, hdfs, mapreduce]
+  - canonical: Apache Hive
+    category: data_eng
+    aliases: [hive]
+  - canonical: AWS Glue
+    category: data_eng
+    aliases: [glue]
+  - canonical: Amazon Athena
+    category: data_eng
+    aliases: [athena]
+  - canonical: Amazon Redshift
+    category: data_eng
+    aliases: [redshift]
+  - canonical: Google Cloud Pub/Sub
+    category: data_eng
+    aliases: [pubsub, cloud pubsub]
+  - canonical: Cloud Spanner
+    category: databases
+    aliases: [spanner]
+  - canonical: Bigtable
+    category: databases
+    aliases: [cloud bigtable]
+  - canonical: ArgoCD
+    category: cloud_devops
+    aliases: [argo cd, gitops]
+  - canonical: Istio
+    category: cloud_devops
+    aliases: [service mesh, envoy]
+  - canonical: HashiCorp Vault
+    category: cloud_devops
+    aliases: [vault, secrets management]
+  - canonical: AWS CloudFormation
+    category: cloud_devops
+    aliases: [cloudformation, aws cdk]
+  - canonical: Modal
+    category: cloud_devops
+    aliases: [modal labs]
+  - canonical: eBPF
+    category: cloud_devops
+    aliases: [bpf]
+  - canonical: WebAssembly
+    category: frontend
+    aliases: [wasm]
+  - canonical: Storybook
+    category: frontend
+    aliases: []
+  - canonical: Shadcn UI
+    category: frontend
+    aliases: [shadcn, radix ui]
+  - canonical: Material UI
+    category: frontend
+    aliases: [mui]
+  - canonical: Three.js
+    category: frontend
+    aliases: [webgl]
+  - canonical: GraphQL Federation
+    category: backend_api
+    aliases: [apollo federation]
+  - canonical: Temporal
+    category: backend_api
+    aliases: [temporal.io, durable execution]
+  - canonical: Apache Superset
+    category: data_eng
+    aliases: [superset, metabase]
+  - canonical: Looker
+    category: data_eng
+    aliases: [lookml]
+  - canonical: Ray Data
+    category: mlops_eval
+    aliases: []
+  - canonical: TensorBoard
+    category: mlops_eval
+    aliases: [tensor board]
+  - canonical: ClearML
+    category: mlops_eval
+    aliases: []
+  - canonical: ZenML
+    category: mlops_eval
+    aliases: []
+  - canonical: Metaflow
+    category: mlops_eval
+    aliases: []
+  - canonical: Hugging Face Hub
+    category: mlops_eval
+    aliases: [hf hub, model hub]
+  - canonical: Inference Endpoints
+    category: mlops_eval
+    aliases: [serverless inference, gpu inference]
+  - canonical: Agent Evaluation
+    category: mlops_eval
+    aliases: [trajectory evaluation, tool evals]
+  - canonical: Multimodal RAG
+    category: llm_genai
+    aliases: [document rag, pdf parsing, unstructured]
+  - canonical: Structured Extraction
+    category: llm_genai
+    aliases: [json schema extraction, instructor]
+  - canonical: Synthetic Evaluation
+    category: llm_genai
+    aliases: [golden datasets, regression evals]
+  - canonical: Speech-to-Speech
+    category: nlp_cv_speech
+    aliases: [voice agents, livekit, pipecat]
+  - canonical: Image Generation
+    category: nlp_cv_speech
+    aliases: [lora training, comfyui]
+  - canonical: Document AI
+    category: nlp_cv_speech
+    aliases: [layoutlm, docling, pymupdf, pdfplumber]
+  - canonical: Causal Inference
+    category: ml_dl
+    aliases: [uplift modeling, econometrics]
+  - canonical: Bayesian Optimization
+    category: ml_dl
+    aliases: [gaussian processes, botorch]
+  - canonical: Vector Quantization
+    category: vector_search
+    aliases: [product quantization, pq, binary quantization]
+  - canonical: Sparse Retrieval
+    category: vector_search
+    aliases: [splade, tf-idf, tfidf]
+  - canonical: TypeORM
+    category: backend_api
+    aliases: [drizzle, prisma orm]
+  - canonical: Fastify
+    category: backend_api
+    aliases: []
+  - canonical: Fiber
+    category: backend_api
+    aliases: [gin, echo]
+  - canonical: Actix Web
+    category: backend_api
+    aliases: [axum, tokio]
+  - canonical: WebRTC
+    category: backend_api
+    aliases: []
+

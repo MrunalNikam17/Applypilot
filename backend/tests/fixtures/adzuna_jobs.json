@@ -1,0 +1,23 @@
+{
+  "results": [
+    {
+      "id": "adz-4001",
+      "title": "Data Scientist - New Grad",
+      "redirect_url": "https://www.adzuna.in/land/ad/4001",
+      "created": "2026-11-18T08:00:00Z",
+      "company": {"display_name": "FinTech India"},
+      "location": {"display_name": "Hyderabad, India"},
+      "category": {"label": "IT Jobs"},
+      "description": "Looking for a fresher Data Scientist with Python, scikit-learn, Pandas, and SQL. 0-1 years experience."
+    },
+    {
+      "id": "adz-4002",
+      "title": "Office Manager",
+      "redirect_url": "https://www.adzuna.in/land/ad/4002",
+      "company": {"display_name": "FinTech India"},
+      "location": {"display_name": "Hyderabad, India"},
+      "category": {"label": "Admin Jobs"},
+      "description": "Manage office operations."
+    }
+  ]
+}

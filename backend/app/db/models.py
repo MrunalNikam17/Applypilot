@@ -1,0 +1,265 @@
+"""SQLAlchemy ORM models for ApplyPilot."""
+
+from datetime import datetime
+from typing import Any
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.engine import Dialect
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.types import TypeDecorator
+
+from app.db.base import Base
+
+
+class VectorType(TypeDecorator[list[float]]):
+    """pgvector on PostgreSQL, JSON fallback on non-Postgres dialects (e.g., SQLite tests)."""
+
+    impl = JSON
+    cache_ok = True
+
+    def __init__(self, dim: int = 384) -> None:
+        super().__init__()
+        self.dim = dim
+
+    def load_dialect_impl(self, dialect: Dialect) -> Any:
+        if dialect.name == "postgresql":
+            return dialect.type_descriptor(Vector(self.dim))
+        return dialect.type_descriptor(JSON())
+
+
+class StringListType(TypeDecorator[list[str]]):
+    """PostgreSQL ARRAY(String) with JSON fallback for SQLite unit tests."""
+
+    impl = JSON
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect: Dialect) -> Any:
+        if dialect.name == "postgresql":
+            return dialect.type_descriptor(ARRAY(String))
+        return dialect.type_descriptor(JSON())
+
+
+class JsonDictType(TypeDecorator[dict[str, Any]]):
+    """PostgreSQL JSONB with JSON fallback for SQLite unit tests."""
+
+    impl = JSON
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect: Dialect) -> Any:
+        if dialect.name == "postgresql":
+            return dialect.type_descriptor(JSONB())
+        return dialect.type_descriptor(JSON())
+
+
+class Job(Base):
+    """Normalized job posting ingested from legal job board APIs."""
+
+    __tablename__ = "jobs"
+    __table_args__ = (
+        UniqueConstraint("source", "external_id", name="uq_jobs_source_external_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    external_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    company: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    description_raw: Mapped[str] = mapped_column(Text, nullable=False)
+    location: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    remote_type: Mapped[str] = mapped_column(String(32), nullable=False, default="unknown")
+    role_type: Mapped[str] = mapped_column(String(32), nullable=False, default="other", index=True)
+    seniority: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="unknown", index=True
+    )
+    domain: Mapped[str] = mapped_column(String(32), nullable=False, default="other", index=True)
+    min_exp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_exp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    url: Mapped[str] = mapped_column(String(1024), nullable=False)
+    embedding: Mapped[list[float] | None] = mapped_column(VectorType(384), nullable=True)
+    dedupe_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    skills: Mapped[list["JobSkill"]] = relationship(
+        back_populates="job", cascade="all, delete-orphan"
+    )
+
+
+class JobSkill(Base):
+    """Canonical skill extracted for a job posting, tagged with extraction source."""
+
+    __tablename__ = "job_skills"
+    __table_args__ = (
+        UniqueConstraint("job_id", "skill_canonical", "source", name="uq_job_skills_job_skill_src"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[int] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    skill_canonical: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="rule", index=True)
+
+    job: Mapped["Job"] = relationship(back_populates="skills")
+
+
+class SkillsTaxonomy(Base):
+    """Canonical skills dictionary with aliases, category, and optional embedding."""
+
+    __tablename__ = "skills_taxonomy"
+
+    canonical: Mapped[str] = mapped_column(String(128), primary_key=True)
+    aliases: Mapped[list[str]] = mapped_column(StringListType(), nullable=False, default=list)
+    category: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    embedding: Mapped[list[float] | None] = mapped_column(VectorType(384), nullable=True)
+
+
+class Profile(Base):
+    """Candidate resume and structured profile."""
+
+    __tablename__ = "profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False, unique=True, index=True)
+    raw_resume_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    parsed_json: Mapped[dict[str, Any]] = mapped_column(
+        JsonDictType(), nullable=False, default=dict
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    skills: Mapped[list["ProfileSkill"]] = relationship(
+        back_populates="profile", cascade="all, delete-orphan"
+    )
+
+
+class ProfileSkill(Base):
+    """Candidate skill linked to evidence references in the parsed profile."""
+
+    __tablename__ = "profile_skills"
+    __table_args__ = (
+        UniqueConstraint("profile_id", "skill_canonical", name="uq_profile_skills_profile_skill"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    skill_canonical: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    level: Mapped[str] = mapped_column(String(32), nullable=False, default="intermediate")
+    evidence_refs: Mapped[list[str]] = mapped_column(StringListType(), nullable=False, default=list)
+
+    profile: Mapped["Profile"] = relationship(back_populates="skills")
+
+
+class Match(Base):
+    """Computed match score, component breakdown, and explanation for a profile-job pair."""
+
+    __tablename__ = "matches"
+    __table_args__ = (
+        UniqueConstraint("profile_id", "job_id", name="uq_matches_profile_job"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    job_id: Mapped[int] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    score: Mapped[float] = mapped_column(Float, nullable=False)
+    components_json: Mapped[dict[str, Any]] = mapped_column(
+        JsonDictType(), nullable=False, default=dict
+    )
+    explanation: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    computed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class Application(Base):
+    """Candidate application tracker entry and tailored artifacts."""
+
+    __tablename__ = "applications"
+    __table_args__ = (
+        UniqueConstraint("profile_id", "job_id", name="uq_applications_profile_job"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    job_id: Mapped[int] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="saved", index=True)
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    tailored_artifacts: Mapped[dict[str, Any]] = mapped_column(
+        JsonDictType(), nullable=False, default=dict
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class Label(Base):
+    """Human relevance judgment (0/1/2) used for matching evaluation."""
+
+    __tablename__ = "labels"
+    __table_args__ = (
+        UniqueConstraint("profile_id", "job_id", name="uq_labels_profile_job"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    job_id: Mapped[int] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    relevance: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    labeled_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class IngestionRun(Base):
+    """Tracks connector ingestion runs and deduplication statistics."""
+
+    __tablename__ = "ingestion_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    fetched_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    inserted_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    duplicate_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

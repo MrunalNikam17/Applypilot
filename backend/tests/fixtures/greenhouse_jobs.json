@@ -1,0 +1,22 @@
+{
+  "jobs": [
+    {
+      "id": 1001,
+      "title": "Machine Learning Engineer Intern",
+      "absolute_url": "https://boards.greenhouse.io/acme/jobs/1001",
+      "location": {"name": "Bengaluru, India (Hybrid)"},
+      "first_published": "2026-11-15T10:00:00Z",
+      "departments": [{"name": "AI Research"}],
+      "content": "<p>Join our ML team building RAG pipelines with Python, PyTorch, FastAPI, and pgvector.</p><p><strong>Preferred Qualifications</strong></p><ul><li>Experience with LangGraph and Docker</li></ul>"
+    },
+    {
+      "id": 1002,
+      "title": "Account Executive, Enterprise",
+      "absolute_url": "https://boards.greenhouse.io/acme/jobs/1002",
+      "location": {"name": "Mumbai, India"},
+      "first_published": "2026-11-14T10:00:00Z",
+      "departments": [{"name": "Sales"}],
+      "content": "<p>Drive enterprise revenue growth.</p>"
+    }
+  ]
+}

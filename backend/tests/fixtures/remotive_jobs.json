@@ -1,0 +1,14 @@
+{
+  "jobs": [
+    {
+      "id": 5001,
+      "title": "Full Stack Software Engineer (React / FastAPI)",
+      "company_name": "CloudNova",
+      "category": "Software Development",
+      "candidate_required_location": "Worldwide",
+      "publication_date": "2026-11-22T09:00:00",
+      "url": "https://remotive.com/remote-jobs/software-dev/5001",
+      "description": "<p>Build our web portal with TypeScript, React, Tailwind CSS, Python, FastAPI, and PostgreSQL. 1-3 years experience.</p>"
+    }
+  ]
+}
