@@ -162,6 +162,23 @@ class LLMClient:
                         },
                     )
                     return parsed
+                except httpx.HTTPStatusError as exc:
+                    last_error = exc
+                    # Do not retry permanent 4xx client errors (except 429 handled above)
+                    if 400 <= exc.response.status_code < 500 and exc.response.status_code != 429:
+                        raise LLMClientError(
+                            f"LLM non-retryable HTTP {exc.response.status_code}: {exc}"
+                        ) from exc
+                    if attempt >= self.max_retries:
+                        break
+                    delay = 1.0 * (2**attempt) + random.uniform(0.0, 0.4)
+                    logger.warning(
+                        "LLM attempt %d failed (%s); retrying in %.2fs",
+                        attempt + 1,
+                        exc,
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
                 except (
                     httpx.HTTPError,
                     KeyError,
