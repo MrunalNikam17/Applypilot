@@ -130,11 +130,12 @@ class LLMClient:
                     resp = await http.post(url, headers=headers, json=payload)
                     if resp.status_code in {429, 500, 502, 503, 504} and attempt < self.max_retries:
                         retry_after = resp.headers.get("Retry-After")
-                        delay = (
+                        raw_delay = (
                             float(retry_after)
                             if retry_after and retry_after.isdigit()
                             else (1.5 * (2**attempt) + random.uniform(0.0, 0.5))
                         )
+                        delay = min(raw_delay, 6.0)
                         logger.warning(
                             "LLM HTTP %s on attempt %d; backing off %.2fs",
                             resp.status_code,

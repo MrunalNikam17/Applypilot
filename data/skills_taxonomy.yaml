@@ -167,7 +167,7 @@ skills:
     aliases: [neural architecture search]
   - canonical: Multimodal Learning
     category: ml_dl
-    aliases: [multimodal, vision-language models, vlm, clip]
+    aliases: [multimodal ai, vision-language models, vlm, clip]
 
   # --- LLMs & Generative AI ---
   - canonical: Large Language Models
@@ -205,7 +205,7 @@ skills:
     aliases: [openai, gpt-4, gpt-4o, chatgpt api]
   - canonical: Anthropic Claude
     category: llm_genai
-    aliases: [claude api, anthropic]
+    aliases: [claude api, claude sdk]
   - canonical: Gemini API
     category: llm_genai
     aliases: [google gemini, vertex ai gemini]

@@ -30,10 +30,10 @@ class Settings(BaseSettings):
     llm_base_url: str = Field(default="https://api.groq.com/openai/v1")
     groq_api_key: str = Field(default="")
     llm_api_key: str = Field(default="")
-    llm_extraction_model: str = Field(default="openai/gpt-oss-20b")
+    llm_extraction_model: str = Field(default="qwen/qwen3.8-27b")
     llm_reasoning_model: str = Field(default="openai/gpt-oss-120b")
     llm_timeout_seconds: float = Field(default=30.0)
-    llm_max_retries: int = Field(default=3)
+    llm_max_retries: int = Field(default=1)
     llm_enable_extraction: bool = Field(default=True)
 
     # Adzuna API

@@ -15,25 +15,27 @@ _MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 
 _TECH_TITLE_KEYWORDS = (
-    "engineer",
-    "developer",
-    "software",
+    "software engineer",
+    "software developer",
     "sde",
     "swe",
     "machine learning",
-    "ml ",
-    " ml",
-    "ai ",
-    " ai",
-    "artificial intelligence",
+    "ml engineer",
+    "ml systems",
+    "ai engineer",
+    "applied ai",
     "deep learning",
     "data scientist",
     "data science",
     "data engineer",
+    "data infra",
     "data analyst",
     "analytics engineer",
-    "research",
-    "scientist",
+    "research scientist",
+    "research engineer",
+    "applied scientist",
+    "ai researcher",
+    "ml researcher",
     "backend",
     "back-end",
     "frontend",
@@ -41,61 +43,78 @@ _TECH_TITLE_KEYWORDS = (
     "full stack",
     "fullstack",
     "full-stack",
-    "platform",
-    "infrastructure",
+    "platform engineer",
+    "infrastructure engineer",
+    "cloud engineer",
     "devops",
     "sre",
     "site reliability",
-    "cloud",
-    "security",
-    "systems",
-    "distributed",
+    "security engineer",
+    "systems engineer",
+    "distributed systems",
     "nlp",
     "computer vision",
     "llm",
     "genai",
-    "applied scientist",
     "intern",
     "internship",
     "new grad",
-    "graduate",
-    "architect",
-    "python",
-    "golang",
-    "java",
-    "rust",
-    "c++",
-    "kubernetes",
-    "qa ",
+    "university grad",
+    "qa engineer",
     "sdet",
     "test automation",
+    "verification engineer",
+    "solution architect",
+    "solutions architect",
+    "forward deployed",
 )
 
 _NON_TECH_TITLE_EXCLUSIONS = (
     "account executive",
-    "sales development",
+    "outcomes manager",
+    "sales",
     "business development",
     "recruiter",
     "recruiting",
     "talent acquisition",
     "people partner",
     "human resources",
-    "legal counsel",
+    "counsel",
+    "legal",
     "paralegal",
-    "general counsel",
+    "accounting",
+    "sox",
+    "lease",
+    "audit",
+    "tax ",
+    "grc",
+    "compliance",
+    "policy",
+    "economics",
     "customer success",
     "customer support",
     "office manager",
     "executive assistant",
     "payroll",
     "bookkeeper",
-    "social media",
-    "brand marketing",
-    "field marketing",
-    "event marketing",
+    "marketing",
     "copywriter",
     "facilities",
     "workplace",
+    "manufacturing",
+    "electrical",
+    "mechanical",
+    "security operations",
+    "area lead",
+    "production specialist",
+    "operations specialist",
+    "demand planning",
+    "data operations",
+    "enforcement analyst",
+    "finance systems",
+    "developer education",
+    "developer relations",
+    "docs lead",
 )
 
 
@@ -154,12 +173,19 @@ def compute_dedupe_hash(company: str, title: str, location: str | None) -> str:
 
 def is_target_tech_role(title: str, department: str | None = None) -> bool:
     """Return True if title/department appears to be an engineering, AI/ML, or data role."""
-    combined = f"{title} {department or ''}".lower()
-    if any(excl in combined for excl in _NON_TECH_TITLE_EXCLUSIONS) and not any(
-        kw in title.lower() for kw in ("software", "ml ", "ai ", "data engineer")
-    ):
+    t = title.lower()
+    if any(excl in t for excl in _NON_TECH_TITLE_EXCLUSIONS):
         return False
-    return any(kw in combined for kw in _TECH_TITLE_KEYWORDS)
+    combined = f"{title} {department or ''}".lower()
+    if any(kw in t for kw in _TECH_TITLE_KEYWORDS):
+        return True
+    # Fallback for generic titles like "Member of Technical Staff" in an Engineering department
+    if "technical staff" in t or (
+        ("engineer" in t or "developer" in t)
+        and any(d in combined for d in ("engineering", "research", "ml", "ai", "data", "platform"))
+    ):
+        return True
+    return False
 
 
 def infer_remote_type(title: str, location: str | None, description: str = "") -> str:
@@ -193,6 +219,8 @@ def infer_role_type(title: str, description: str = "") -> str:
             "ai researcher",
             "ml researcher",
             "researcher",
+            "fellows",
+            "fellow",
         )
     ):
         return "research"
@@ -204,6 +232,7 @@ def infer_role_type(title: str, description: str = "") -> str:
             "developer",
             "sde",
             "swe",
+            "technical staff",
             "ml ",
             "ai ",
             "data scientist",
@@ -218,8 +247,6 @@ def infer_role_type(title: str, description: str = "") -> str:
         )
     ):
         return "sde"
-    if "research" in description[:600].lower():
-        return "research"
     return "other"
 
 

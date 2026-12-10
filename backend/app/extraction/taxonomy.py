@@ -43,10 +43,14 @@ def _clean_key(value: str) -> str:
 
 def _build_boundary_pattern(term: str, case_sensitive: bool = False) -> re.Pattern[str]:
     """Compile a boundary-aware regex that handles symbols like C++, C#, .NET, Node.js."""
-    escaped = re.escape(term.strip())
+    stripped = term.strip()
+    escaped = re.escape(stripped)
     # Allow flexible whitespace or hyphen between multi-word terms
     escaped = escaped.replace(r"\ ", r"[\s\-]+")
     flags = 0 if case_sensitive else re.IGNORECASE
+    if len(stripped) == 1:
+        # Strict boundaries for single-letter tokens (C, R) to avoid 'C-level', 'Series C', 'R&D'
+        return re.compile(rf"(?<![A-Za-z0-9_+#.\-/]){escaped}(?![A-Za-z0-9_+#.\-&])", flags)
     # Use non-word/non-symbol boundaries so 'Go' != 'Google' and 'C' != 'C++'
     return re.compile(rf"(?<![A-Za-z0-9_+#.]){escaped}(?![A-Za-z0-9_+#])", flags)
 
@@ -166,14 +170,20 @@ class SkillNormalizer:
         return None
 
     def normalize_many(self, raw_skills: list[str]) -> list[str]:
-        """Normalize a list of raw skill strings, preserving order and removing duplicates."""
+        """Normalize a list of raw skill strings, falling back to phrase extraction."""
         seen: set[str] = set()
         result: list[str] = []
         for raw in raw_skills:
             canonical = self.normalize(raw)
-            if canonical and canonical not in seen:
-                seen.add(canonical)
-                result.append(canonical)
+            if canonical:
+                if canonical not in seen:
+                    seen.add(canonical)
+                    result.append(canonical)
+                continue
+            for extracted in self.extract_from_text(raw):
+                if extracted not in seen:
+                    seen.add(extracted)
+                    result.append(extracted)
         return result
 
     def extract_from_text(self, text: str) -> list[str]:

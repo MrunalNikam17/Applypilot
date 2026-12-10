@@ -204,11 +204,26 @@ class HybridJDExtractor:
 
     @staticmethod
     def _truncate_for_llm(
-        title: str, location: str | None, description: str, limit: int = 4500
+        title: str, location: str | None, description: str, limit: int = 1600
     ) -> str:
         header = f"Title: {title}\nLocation: {location or 'Unspecified'}\n\n"
         if len(description) <= limit:
             return header + description
+        # Prioritize requirements/qualifications section to stay well within TPM limits
+        lower = description.lower()
+        for marker in (
+            "requirements",
+            "qualifications",
+            "what you bring",
+            "what we're looking for",
+            "what you'll need",
+            "skills",
+        ):
+            idx = lower.find(marker)
+            if idx != -1:
+                start = max(0, idx - 150)
+                snippet = description[start : start + limit]
+                return f"{header}{snippet}"
         head = description[: int(limit * 0.65)]
         tail = description[-int(limit * 0.35) :]
         return f"{header}{head}\n...\n{tail}"
