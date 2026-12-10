@@ -65,6 +65,42 @@ def build_quality_report(db: Session) -> dict[str, object]:
         ).all()
     )
 
+    top_skills = db.execute(
+        select(JobSkill.skill_canonical, func.count(distinct(JobSkill.job_id)).label("cnt"))
+        .group_by(JobSkill.skill_canonical)
+        .order_by(func.count(distinct(JobSkill.job_id)).desc(), JobSkill.skill_canonical)
+        .limit(20)
+    ).all()
+
+    india_jobs = (
+        db.scalar(
+            select(func.count(Job.id)).where(
+                Job.location.ilike("%india%")
+                | Job.location.ilike("%bengaluru%")
+                | Job.location.ilike("%bangalore%")
+                | Job.location.ilike("%hyderabad%")
+                | Job.location.ilike("%pune%")
+                | Job.location.ilike("%mumbai%")
+                | Job.location.ilike("%delhi%")
+                | Job.location.ilike("%gurgaon%")
+                | Job.location.ilike("%gurugram%")
+                | Job.location.ilike("%noida%")
+                | Job.location.ilike("%chennai%")
+            )
+        )
+        or 0
+    )
+    remote_jobs = (
+        db.scalar(select(func.count(Job.id)).where(Job.remote_type == "remote")) or 0
+    )
+    domain_dist = dict(
+        db.execute(
+            select(Job.domain, func.count(Job.id))
+            .group_by(Job.domain)
+            .order_by(Job.domain)
+        ).all()
+    )
+
     fetched_sum = db.scalar(select(func.coalesce(func.sum(IngestionRun.fetched_count), 0))) or 0
     dup_sum = db.scalar(select(func.coalesce(func.sum(IngestionRun.duplicate_count), 0))) or 0
     duplicate_rate = (dup_sum / fetched_sum * 100.0) if fetched_sum > 0 else 0.0
@@ -80,6 +116,10 @@ def build_quality_report(db: Session) -> dict[str, object]:
         "pct_with_exp_range": pct(jobs_with_exp),
         "role_type_distribution": role_dist,
         "seniority_distribution": seniority_dist,
+        "domain_distribution": domain_dist,
+        "india_jobs": india_jobs,
+        "remote_jobs": remote_jobs,
+        "top_skills": [(str(s), int(c)) for s, c in top_skills],
         "duplicate_rate_pct": duplicate_rate,
         "total_fetched_logged": fetched_sum,
         "total_duplicates_logged": dup_sum,
@@ -100,6 +140,10 @@ def main() -> None:
     )
     print(f"% with experience range   : {report['pct_with_exp_range']:.1f}%")
     print(
+        f"Geography summary         : India-tagged={report['india_jobs']}, "
+        f"remote_type=='remote'={report['remote_jobs']}"
+    )
+    print(
         f"Logged duplicate rate     : {report['duplicate_rate_pct']:.2f}% "
         f"({report['total_duplicates_logged']}/{report['total_fetched_logged']} fetched)"
     )
@@ -115,6 +159,14 @@ def main() -> None:
     print("\nseniority distribution:")
     for sen, cnt in report["seniority_distribution"].items():  # type: ignore[union-attr]
         print(f"  - {sen:12s}: {cnt}")
+
+    print("\ndomain distribution:")
+    for dom, cnt in report["domain_distribution"].items():  # type: ignore[union-attr]
+        print(f"  - {dom:12s}: {cnt}")
+
+    print("\nTop 20 skills by job frequency:")
+    for rank, (skill, cnt) in enumerate(report["top_skills"], start=1):  # type: ignore[arg-type]
+        print(f"  {rank:2d}. {skill:26s}: {cnt}")
 
 
 if __name__ == "__main__":

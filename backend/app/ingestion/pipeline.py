@@ -34,6 +34,9 @@ class SourceStats:
     updated_count: int = 0
     duplicate_count: int = 0
     error_count: int = 0
+    llm_success_count: int = 0
+    llm_fallback_count: int = 0
+    llm_skipped_count: int = 0
 
 
 @dataclass
@@ -61,6 +64,18 @@ class IngestionSummary:
     @property
     def total_errors(self) -> int:
         return sum(s.error_count for s in self.by_source.values())
+
+    @property
+    def total_llm_success(self) -> int:
+        return sum(s.llm_success_count for s in self.by_source.values())
+
+    @property
+    def total_llm_fallback(self) -> int:
+        return sum(s.llm_fallback_count for s in self.by_source.values())
+
+    @property
+    def total_llm_skipped(self) -> int:
+        return sum(s.llm_skipped_count for s in self.by_source.values())
 
 
 def upsert_job_with_skills(
@@ -221,6 +236,7 @@ class IngestionPipeline:
         limit: int | None = None,
         use_llm: bool = True,
         llm_limit: int | None = None,
+        smart_llm: bool = False,
         seed_taxonomy: bool = True,
         http_client: httpx.AsyncClient | None = None,
     ) -> IngestionSummary:
@@ -262,17 +278,31 @@ class IngestionPipeline:
                 collected_jobs = collected_jobs[:limit]
 
             llm_calls_used = 0
+            llm_ready = bool(
+                use_llm and self.extractor.llm_client and self.extractor.llm_client.is_configured
+            )
             for idx, job_data in enumerate(collected_jobs, start=1):
                 stats = summary.by_source.setdefault(
                     job_data.source, SourceStats(source=job_data.source)
                 )
-                allow_llm = use_llm and (llm_limit is None or llm_calls_used < llm_limit)
-                if (
-                    allow_llm
-                    and self.extractor.llm_client
-                    and self.extractor.llm_client.is_configured
-                ):
-                    llm_calls_used += 1
+                allow_llm = llm_ready and (llm_limit is None or llm_calls_used < llm_limit)
+                if allow_llm and smart_llm:
+                    rule_preview = self.extractor.rule_extractor.extract(
+                        title=job_data.title,
+                        description=job_data.description_raw,
+                        location=job_data.location,
+                    )
+                    rule_skill_count = len(rule_preview.required_skills) + len(
+                        rule_preview.nice_to_have_skills
+                    )
+                    is_priority_role = (
+                        job_data.role_type in {"intern", "research"}
+                        or (
+                            job_data.seniority in {"intern", "new_grad"}
+                            and job_data.domain in {"ai_ml", "data", "backend"}
+                        )
+                    )
+                    allow_llm = rule_skill_count < 4 or is_priority_role
 
                 extraction = await self.extractor.extract(
                     title=job_data.title,
@@ -281,6 +311,15 @@ class IngestionPipeline:
                     use_llm=allow_llm,
                     http_client=client,
                 )
+                if extraction.llm_status == "success":
+                    llm_calls_used += 1
+                    stats.llm_success_count += 1
+                elif extraction.llm_status == "fallback":
+                    llm_calls_used += 1
+                    stats.llm_fallback_count += 1
+                else:
+                    stats.llm_skipped_count += 1
+
                 _, status = upsert_job_with_skills(self.db, job_data, extraction)
                 if status == "inserted":
                     stats.inserted_count += 1

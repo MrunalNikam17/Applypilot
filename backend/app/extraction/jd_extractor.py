@@ -96,6 +96,7 @@ class HybridExtractionResult:
     rule_extraction: JDExtractionSchema
     llm_extraction: JDExtractionSchema | None = None
     skill_records: list[ExtractedSkillRecord] = field(default_factory=list)
+    llm_status: Literal["success", "fallback", "skipped"] = "skipped"
 
     @property
     def effective_min_exp(self) -> float | None:
@@ -246,6 +247,7 @@ class HybridJDExtractor:
         )
         records = self._build_records(rule_res, "rule")
         llm_res: JDExtractionSchema | None = None
+        llm_status: Literal["success", "fallback", "skipped"] = "skipped"
 
         if use_llm and self.llm_client is not None and self.llm_client.is_configured:
             user_prompt = self._truncate_for_llm(title, location, description)
@@ -267,11 +269,14 @@ class HybridJDExtractor:
                     update={"required_skills": norm_req, "nice_to_have_skills": norm_nice}
                 )
                 records.extend(self._build_records(llm_res, "llm"))
+                llm_status = "success"
             except LLMClientError as exc:
+                llm_status = "fallback"
                 logger.warning("LLM extraction skipped/fallback for '%s': %s", title, exc)
 
         return HybridExtractionResult(
             rule_extraction=rule_res,
             llm_extraction=llm_res,
             skill_records=records,
+            llm_status=llm_status,
         )

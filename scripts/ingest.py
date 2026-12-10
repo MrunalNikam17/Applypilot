@@ -51,6 +51,7 @@ async def _run(args: argparse.Namespace) -> None:
             limit=args.limit,
             use_llm=(not args.no_llm) and settings.llm_enable_extraction,
             llm_limit=args.llm_limit,
+            smart_llm=args.llm_smart,
         )
 
     print("\n=== Ingestion Summary ===")
@@ -69,6 +70,11 @@ async def _run(args: argparse.Namespace) -> None:
         f"{'TOTAL':14s} | {summary.total_fetched:8d} | {summary.total_inserted:8d} | "
         f"{summary.total_updated:8d} | {summary.total_duplicates:8d} | {summary.total_errors:6d}"
     )
+    print(
+        f"\nLLM extraction: {summary.total_llm_success} succeeded, "
+        f"{summary.total_llm_fallback} fell back (rate-limit/error), "
+        f"{summary.total_llm_skipped} skipped (rule-only)"
+    )
 
 
 def main() -> None:
@@ -79,6 +85,11 @@ def main() -> None:
         type=int,
         default=None,
         help="Max jobs to send to LLM extraction in this run",
+    )
+    parser.add_argument(
+        "--llm-smart",
+        action="store_true",
+        help="Run LLM extraction only on weak rule extractions or intern/new-grad/research roles",
     )
     parser.add_argument(
         "--no-llm",
