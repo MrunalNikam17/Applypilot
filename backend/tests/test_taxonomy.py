@@ -39,7 +39,10 @@ def test_text_extraction_respects_boundaries_for_short_tokens() -> None:
     assert {"Python", "C++", "pgvector", "scikit-learn", "React", "CI/CD", "Go", "R"} <= extracted
 
     # Ensure false positives do NOT trigger when only substring words appear
-    noisy_text = "We work at Google building React dashboards with CI/CD pipelines."
+    noisy_text = (
+        "We work at Google building React dashboards with CI/CD pipelines, "
+        "C-level execs, Series C funding, and R&D teams."
+    )
     noisy_extracted = set(norm.extract_from_text(noisy_text))
     assert "Go" not in noisy_extracted
     assert "R" not in noisy_extracted

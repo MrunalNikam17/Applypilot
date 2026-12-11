@@ -48,8 +48,15 @@ def _build_boundary_pattern(term: str, case_sensitive: bool = False) -> re.Patte
     # Allow flexible whitespace or hyphen between multi-word terms
     escaped = escaped.replace(r"\ ", r"[\s\-]+")
     flags = 0 if case_sensitive else re.IGNORECASE
+    if stripped == "C":
+        return re.compile(
+            r"(?<!Series\s)(?<!Section\s)(?<!Schedule\s)(?<!Option\s)(?<!Track\s)"
+            r"(?<!Class\s)(?<!Part\s)(?<!Plan\s)(?<!Type\s)(?<!Grade\s)"
+            r"(?<![A-Za-z0-9_+#.\-/])C(?![A-Za-z0-9_+#.\-])",
+            flags,
+        )
     if len(stripped) == 1:
-        # Strict boundaries for single-letter tokens (C, R) to avoid 'C-level', 'Series C', 'R&D'
+        # Strict boundaries for single-letter tokens (R) to avoid 'R&D'
         return re.compile(rf"(?<![A-Za-z0-9_+#.\-/]){escaped}(?![A-Za-z0-9_+#.\-&])", flags)
     # Use non-word/non-symbol boundaries so 'Go' != 'Google' and 'C' != 'C++'
     return re.compile(rf"(?<![A-Za-z0-9_+#.]){escaped}(?![A-Za-z0-9_+#])", flags)

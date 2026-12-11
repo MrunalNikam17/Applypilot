@@ -180,12 +180,15 @@ def is_target_tech_role(title: str, department: str | None = None) -> bool:
     if any(kw in t for kw in _TECH_TITLE_KEYWORDS):
         return True
     # Fallback for generic titles like "Member of Technical Staff" in an Engineering department
-    if "technical staff" in t or (
-        ("engineer" in t or "developer" in t)
-        and any(d in combined for d in ("engineering", "research", "ml", "ai", "data", "platform"))
-    ):
-        return True
-    return False
+    return bool(
+        "technical staff" in t
+        or (
+            ("engineer" in t or "developer" in t)
+            and any(
+                d in combined for d in ("engineering", "research", "ml", "ai", "data", "platform")
+            )
+        )
+    )
 
 
 def infer_remote_type(title: str, location: str | None, description: str = "") -> str:
