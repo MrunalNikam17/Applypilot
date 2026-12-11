@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -12,13 +13,15 @@ import respx
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.db.base import Base
-from app.db.models import Job, JobSkill
+from app.db.models import IngestionRun, Job, JobSkill
 from app.extraction.jd_extractor import HybridJDExtractor
 from app.extraction.llm_client import LLMClient
 from app.extraction.taxonomy import SkillNormalizer
 from app.ingestion.connectors import GreenhouseConnector, LeverConnector
-from app.ingestion.pipeline import IngestionPipeline
+from app.ingestion.pipeline import IngestionPipeline, upsert_job_with_skills
+from app.ingestion.schemas import NormalizedJob, compute_dedupe_hash
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -28,6 +31,60 @@ if str(REPO_ROOT / "scripts") not in sys.path:
 from data_quality_report import build_quality_report  # noqa: E402
 
 
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_postgres_upsert_does_not_grow_job_skills_on_repeat() -> None:
+    engine = create_engine(get_settings().database_url)
+    if engine.dialect.name != "postgresql":
+        engine.dispose()
+        pytest.skip("This integration test requires PostgreSQL.")
+
+    normalizer = SkillNormalizer.from_yaml()
+    extractor = HybridJDExtractor(normalizer=normalizer)
+    identifier = uuid4().hex
+    job = NormalizedJob(
+        source="integration_test",
+        external_id=identifier,
+        company=f"ApplyPilot Integration {identifier}",
+        title="Data Engineer",
+        description_raw="Build data systems with Python and SQL.",
+        location="Bengaluru, India",
+        remote_type="onsite",
+        role_type="sde",
+        seniority="mid",
+        domain="data",
+        url=f"https://example.invalid/jobs/{identifier}",
+        dedupe_hash=compute_dedupe_hash(
+            f"ApplyPilot Integration {identifier}", "Data Engineer", "Bengaluru, India"
+        ),
+    )
+    extraction = await extractor.extract(
+        title=job.title,
+        description=job.description_raw,
+        location=job.location,
+        use_llm=False,
+    )
+
+    try:
+        with Session(engine) as db:
+            before = db.scalar(select(func.count(JobSkill.id))) or 0
+            first_job, first_status = upsert_job_with_skills(db, job, extraction)
+            assert first_job is not None
+            assert first_status == "inserted"
+            db.flush()
+            after_first = db.scalar(select(func.count(JobSkill.id))) or 0
+            _, second_status = upsert_job_with_skills(db, job, extraction)
+            db.flush()
+            after_second = db.scalar(select(func.count(JobSkill.id))) or 0
+
+            assert second_status == "updated"
+            assert after_first > before
+            assert after_second == after_first
+            db.rollback()
+    finally:
+        engine.dispose()
+
+
 @pytest.mark.asyncio
 async def test_ingestion_is_idempotent_on_repeated_runs() -> None:
     engine = create_engine("sqlite:///:memory:")
@@ -35,6 +92,20 @@ async def test_ingestion_is_idempotent_on_repeated_runs() -> None:
 
     gh_payload = json.loads((FIXTURES_DIR / "greenhouse_jobs.json").read_text(encoding="utf-8"))
     lev_payload = json.loads((FIXTURES_DIR / "lever_jobs.json").read_text(encoding="utf-8"))
+    gh_payload["jobs"][1].update(
+        {
+            "title": "Data Engineer",
+            "departments": [{"name": "Engineering"}],
+            "content": "<p>Build data systems with Python and SQL.</p>",
+        }
+    )
+    lev_payload[1].update(
+        {
+            "text": "Data Engineer",
+            "categories": {"department": "Engineering", "location": "London"},
+            "descriptionPlain": "Build data systems with Python and SQL.",
+        }
+    )
     llm_json = json.dumps(
         {
             "required_skills": ["python", "pytorch", "fastapi", "pgvector"],
@@ -77,15 +148,33 @@ async def test_ingestion_is_idempotent_on_repeated_runs() -> None:
                 )
             )
 
-            first = await pipeline.run(connectors, use_llm=True)
-            second = await pipeline.run(connectors, use_llm=True)
+            first = await pipeline.run(connectors, limit=1, use_llm=True)
+            second = await pipeline.run(connectors, limit=1, use_llm=True)
 
         assert first.total_inserted == 2
         assert first.total_updated == 0
+        assert first.total_fetched == 4
+        assert first.total_skipped == 2
+        assert first.total_failed == 0
+        assert first.by_source["greenhouse"].inserted_count == 1
+        assert first.by_source["lever"].inserted_count == 1
+        assert first.by_source["greenhouse"].skipped_count == 1
+        assert first.by_source["lever"].skipped_count == 1
+        assert first.total_skipped_limit == 2
+        assert first.total_skipped_duplicate == 0
 
         # Second run updates existing jobs in-place and inserts ZERO new rows
         assert second.total_inserted == 0
         assert second.total_updated == 2
+        assert second.total_skipped == 2
+
+        latest_runs = db.scalars(
+            select(IngestionRun).order_by(IngestionRun.id.desc()).limit(2)
+        ).all()
+        assert {(run.source, run.skipped_count, run.failed_count) for run in latest_runs} == {
+            ("greenhouse", 1, 0),
+            ("lever", 1, 0),
+        }
 
         total_jobs = db.scalar(select(func.count(Job.id)))
         assert total_jobs == 2
@@ -105,6 +194,10 @@ async def test_ingestion_is_idempotent_on_repeated_runs() -> None:
         assert report["pct_with_skills"] == 100.0
         assert report["pct_with_rule_skills"] == 100.0
         assert report["pct_with_llm_skills"] == 100.0
+        assert report["tech_jobs"] == 2
+        assert report["pct_tech_jobs"] == 100.0
+        assert report["total_skipped_limit_logged"] == 4
+        assert report["total_skipped_duplicate_logged"] == 0
 
 
 @pytest.mark.asyncio
@@ -155,4 +248,30 @@ async def test_cross_source_deduplication_via_dedupe_hash() -> None:
 
         assert summary.total_inserted == 1
         assert summary.total_duplicates == 1
+        assert summary.total_skipped == 1
+        assert summary.total_skipped_duplicate == 1
         assert db.scalar(select(func.count(Job.id))) == 1
+
+
+@pytest.mark.asyncio
+async def test_failed_connector_count_is_persisted_per_source() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    norm = SkillNormalizer.from_yaml()
+    extractor = HybridJDExtractor(normalizer=norm, llm_client=None)
+
+    with Session(engine) as db:
+        pipeline = IngestionPipeline(db, normalizer=norm, extractor=extractor)
+        connector = GreenhouseConnector("broken", "Broken Co")
+        with respx.mock(assert_all_called=True) as mock:
+            mock.get("https://boards-api.greenhouse.io/v1/boards/broken/jobs").mock(
+                return_value=httpx.Response(404)
+            )
+            summary = await pipeline.run([connector], use_llm=False)
+
+        assert summary.by_source["greenhouse"].failed_count == 1
+        assert summary.total_failed == 1
+        run = db.scalar(select(IngestionRun).where(IngestionRun.source == "greenhouse"))
+        assert run is not None
+        assert run.failed_count == 1

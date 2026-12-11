@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
@@ -80,6 +81,9 @@ class Job(Base):
     title: Mapped[str] = mapped_column(String(512), nullable=False)
     description_raw: Mapped[str] = mapped_column(Text, nullable=False)
     location: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    is_tech: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     remote_type: Mapped[str] = mapped_column(String(32), nullable=False, default="unknown")
     role_type: Mapped[str] = mapped_column(String(32), nullable=False, default="other", index=True)
     seniority: Mapped[str] = mapped_column(
@@ -257,6 +261,10 @@ class IngestionRun(Base):
     fetched_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     inserted_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     updated_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    skipped_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    skipped_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    skipped_duplicate: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     duplicate_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     started_at: Mapped[datetime] = mapped_column(

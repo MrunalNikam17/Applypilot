@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import pytest
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from app.db.base import Base
 from app.db.models import SkillsTaxonomy
 from app.extraction.taxonomy import SkillNormalizer, seed_taxonomy_db
+from app.ingestion.schemas import infer_seniority, is_tech_role
 
 
 def test_taxonomy_has_expected_size_and_unique_canonicals() -> None:
@@ -62,3 +64,43 @@ def test_seed_taxonomy_db_is_idempotent() -> None:
     assert count1 == len(norm.entries)
     assert count2 == len(norm.entries)
     assert total_rows == len(norm.entries)
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("Software Engineer", True),
+        ("Machine Learning Engineer", True),
+        ("AI Research Scientist", True),
+        ("Data Engineer", True),
+        ("Data Analyst", True),
+        ("Backend Developer", True),
+        ("Full Stack Engineer", True),
+        ("DevOps Engineer", True),
+        ("ML Platform Engineer", True),
+        ("QA Engineer", True),
+        ("SDET", True),
+        ("Site Reliability Engineer", True),
+        ("Cloud Solutions Architect", True),
+        ("Technical Recruiter", False),
+        ("Sales Engineer", False),
+        ("Solutions Architect", False),
+        ("Finance Analyst", False),
+        ("HR Business Partner", False),
+        ("Marketing Manager", False),
+        ("Legal Counsel", False),
+        ("Customer Support Specialist", False),
+        ("Support Engineer", False),
+        ("Data Operations Analyst", False),
+        ("Security Operations Analyst", False),
+    ],
+)
+def test_is_tech_role_classifies_titles(title: str, expected: bool) -> None:
+    assert is_tech_role(title) is expected
+
+
+def test_seniority_separates_junior_from_new_grad() -> None:
+    assert infer_seniority("Junior Software Engineer") == "junior"
+    assert infer_seniority("Entry-Level Data Analyst") == "junior"
+    assert infer_seniority("New Grad Software Engineer") == "new_grad"
+    assert infer_seniority("Campus ML Engineer") == "new_grad"

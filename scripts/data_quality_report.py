@@ -19,6 +19,8 @@ from app.db.session import get_session_factory  # noqa: E402
 def build_quality_report(db: Session) -> dict[str, object]:
     """Compute data quality metrics directly from database tables."""
     total_jobs = db.scalar(select(func.count(Job.id))) or 0
+    tech_jobs = db.scalar(select(func.count(Job.id)).where(Job.is_tech.is_(True))) or 0
+    non_tech_jobs = total_jobs - tech_jobs
 
     jobs_per_source = dict(
         db.execute(
@@ -103,12 +105,35 @@ def build_quality_report(db: Session) -> dict[str, object]:
 
     fetched_sum = db.scalar(select(func.coalesce(func.sum(IngestionRun.fetched_count), 0))) or 0
     dup_sum = db.scalar(select(func.coalesce(func.sum(IngestionRun.duplicate_count), 0))) or 0
+    skipped_limit_sum = (
+        db.scalar(select(func.coalesce(func.sum(IngestionRun.skipped_limit), 0))) or 0
+    )
+    skipped_duplicate_sum = (
+        db.scalar(select(func.coalesce(func.sum(IngestionRun.skipped_duplicate), 0))) or 0
+    )
+    skipped_by_source = {
+        str(source): {
+            "limit": int(limit_count),
+            "duplicate": int(duplicate_count),
+        }
+        for source, limit_count, duplicate_count in db.execute(
+            select(
+                IngestionRun.source,
+                func.sum(IngestionRun.skipped_limit),
+                func.sum(IngestionRun.skipped_duplicate),
+            ).group_by(IngestionRun.source).order_by(IngestionRun.source)
+        ).all()
+    }
     duplicate_rate = (dup_sum / fetched_sum * 100.0) if fetched_sum > 0 else 0.0
 
     pct = lambda n: (n / total_jobs * 100.0) if total_jobs > 0 else 0.0  # noqa: E731
 
     return {
         "total_jobs": total_jobs,
+        "tech_jobs": tech_jobs,
+        "non_tech_jobs": non_tech_jobs,
+        "pct_tech_jobs": pct(tech_jobs),
+        "pct_non_tech_jobs": pct(non_tech_jobs),
         "jobs_per_source": jobs_per_source,
         "pct_with_skills": pct(jobs_with_any_skills),
         "pct_with_rule_skills": pct(jobs_with_rule_skills),
@@ -123,6 +148,9 @@ def build_quality_report(db: Session) -> dict[str, object]:
         "duplicate_rate_pct": duplicate_rate,
         "total_fetched_logged": fetched_sum,
         "total_duplicates_logged": dup_sum,
+        "total_skipped_limit_logged": skipped_limit_sum,
+        "total_skipped_duplicate_logged": skipped_duplicate_sum,
+        "skipped_counts_by_source": skipped_by_source,
     }
 
 
@@ -133,6 +161,10 @@ def main() -> None:
 
     print("\n=== ApplyPilot Data Quality Report ===")
     print(f"Total jobs in DB          : {report['total_jobs']}")
+    print(
+        f"Tech / non-tech jobs      : {report['tech_jobs']} ({report['pct_tech_jobs']:.1f}%) / "
+        f"{report['non_tech_jobs']} ({report['pct_non_tech_jobs']:.1f}%)"
+    )
     print(
         f"% with extracted skills   : {report['pct_with_skills']:.1f}% "
         f"(rule: {report['pct_with_rule_skills']:.1f}%, "
@@ -147,6 +179,13 @@ def main() -> None:
         f"Logged duplicate rate     : {report['duplicate_rate_pct']:.2f}% "
         f"({report['total_duplicates_logged']}/{report['total_fetched_logged']} fetched)"
     )
+    print(
+        f"Logged skipped counts     : limit={report['total_skipped_limit_logged']}, "
+        f"duplicate={report['total_skipped_duplicate_logged']}"
+    )
+    print("Skipped counts by source:")
+    for src, counts in report["skipped_counts_by_source"].items():  # type: ignore[union-attr]
+        print(f"  - {src:12s}: limit={counts['limit']}, duplicate={counts['duplicate']}")
 
     print("\nJobs per source:")
     for src, cnt in report["jobs_per_source"].items():  # type: ignore[union-attr]

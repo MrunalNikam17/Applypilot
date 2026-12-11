@@ -19,7 +19,7 @@ from app.ingestion.base import BaseConnector
 from app.ingestion.company_loader import build_board_connector, load_companies
 from app.ingestion.connectors.adzuna import AdzunaConnector
 from app.ingestion.connectors.remotive import RemotiveConnector
-from app.ingestion.schemas import NormalizedJob
+from app.ingestion.schemas import NormalizedJob, is_tech_role
 
 logger = get_logger(__name__)
 
@@ -32,8 +32,11 @@ class SourceStats:
     fetched_count: int = 0
     inserted_count: int = 0
     updated_count: int = 0
+    skipped_count: int = 0
+    skipped_limit: int = 0
+    skipped_duplicate: int = 0
+    failed_count: int = 0
     duplicate_count: int = 0
-    error_count: int = 0
     llm_success_count: int = 0
     llm_fallback_count: int = 0
     llm_skipped_count: int = 0
@@ -62,8 +65,25 @@ class IngestionSummary:
         return sum(s.duplicate_count for s in self.by_source.values())
 
     @property
+    def total_skipped(self) -> int:
+        return sum(s.skipped_count for s in self.by_source.values())
+
+    @property
+    def total_skipped_limit(self) -> int:
+        return sum(s.skipped_limit for s in self.by_source.values())
+
+    @property
+    def total_skipped_duplicate(self) -> int:
+        return sum(s.skipped_duplicate for s in self.by_source.values())
+
+    @property
+    def total_failed(self) -> int:
+        return sum(s.failed_count for s in self.by_source.values())
+
+    @property
     def total_errors(self) -> int:
-        return sum(s.error_count for s in self.by_source.values())
+        """Backward-compatible alias for failed connector requests."""
+        return self.total_failed
 
     @property
     def total_llm_success(self) -> int:
@@ -116,6 +136,7 @@ def upsert_job_with_skills(
         existing.title = job_data.title
         existing.description_raw = job_data.description_raw
         existing.location = job_data.location
+        existing.is_tech = is_tech_role(job_data.title)
         existing.remote_type = remote_type
         existing.role_type = role_type
         existing.seniority = job_data.seniority
@@ -140,6 +161,7 @@ def upsert_job_with_skills(
             title=job_data.title,
             description_raw=job_data.description_raw,
             location=job_data.location,
+            is_tech=is_tech_role(job_data.title),
             remote_type=remote_type,
             role_type=role_type,
             seniority=job_data.seniority,
@@ -266,16 +288,25 @@ class IngestionPipeline:
             fetched_batches = await asyncio.gather(*tasks)
 
             collected_jobs: list[NormalizedJob] = []
+            processed_by_source: dict[str, int] = {}
             for source_name, jobs, failed in fetched_batches:
                 stats = summary.by_source.setdefault(source_name, SourceStats(source=source_name))
                 if failed:
-                    stats.error_count += 1
+                    stats.failed_count += 1
                     continue
                 stats.fetched_count += len(jobs)
-                collected_jobs.extend(jobs)
-
-            if limit is not None and limit >= 0:
-                collected_jobs = collected_jobs[:limit]
+                if limit is None or limit < 0:
+                    source_jobs = jobs
+                else:
+                    remaining = max(limit - processed_by_source.get(source_name, 0), 0)
+                    source_jobs = jobs[:remaining]
+                    limit_skipped = len(jobs) - len(source_jobs)
+                    stats.skipped_limit += limit_skipped
+                    stats.skipped_count += limit_skipped
+                processed_by_source[source_name] = (
+                    processed_by_source.get(source_name, 0) + len(source_jobs)
+                )
+                collected_jobs.extend(source_jobs)
 
             llm_calls_used = 0
             llm_ready = bool(
@@ -327,6 +358,8 @@ class IngestionPipeline:
                     stats.updated_count += 1
                 else:
                     stats.duplicate_count += 1
+                    stats.skipped_duplicate += 1
+                    stats.skipped_count += 1
 
                 if idx % 200 == 0:
                     self.db.commit()
@@ -339,8 +372,12 @@ class IngestionPipeline:
                         fetched_count=stats.fetched_count,
                         inserted_count=stats.inserted_count,
                         updated_count=stats.updated_count,
+                        skipped_count=stats.skipped_count,
+                        skipped_limit=stats.skipped_limit,
+                        skipped_duplicate=stats.skipped_duplicate,
+                        failed_count=stats.failed_count,
                         duplicate_count=stats.duplicate_count,
-                        error_count=stats.error_count,
+                        error_count=stats.failed_count,
                         started_at=started_at,
                         finished_at=finished_at,
                     )

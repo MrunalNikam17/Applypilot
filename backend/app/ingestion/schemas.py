@@ -117,6 +117,80 @@ _NON_TECH_TITLE_EXCLUSIONS = (
     "docs lead",
 )
 
+_IS_TECH_TITLE_KEYWORDS = (
+    "software engineer",
+    "software developer",
+    "software development engineer",
+    "sde",
+    "swe",
+    "machine learning",
+    "ml",
+    "ai",
+    "deep learning",
+    "data scientist",
+    "data science",
+    "data engineer",
+    "data analyst",
+    "analytics engineer",
+    "backend",
+    "back end",
+    "frontend",
+    "front end",
+    "full stack",
+    "fullstack",
+    "devops",
+    "sre",
+    "site reliability",
+    "qa engineer",
+    "sdet",
+    "test automation",
+    "research scientist",
+    "research engineer",
+    "applied scientist",
+    "ai researcher",
+    "ml researcher",
+    "platform engineer",
+    "infrastructure engineer",
+    "cloud engineer",
+    "security engineer",
+    "systems engineer",
+    "database engineer",
+    "network engineer",
+    "technical staff",
+)
+
+_NON_TECH_ROLE_KEYWORDS = (
+    "sales",
+    "business development",
+    "account executive",
+    "recruiter",
+    "recruiting",
+    "talent acquisition",
+    "human resources",
+    "hr",
+    "people partner",
+    "finance",
+    "financial",
+    "accounting",
+    "accountant",
+    "marketing",
+    "legal",
+    "counsel",
+    "paralegal",
+    "customer success",
+    "customer support",
+    "customer service",
+    "support",
+    "support specialist",
+    "technical support",
+    "help desk",
+    "payroll",
+    "bookkeeper",
+    "data operations",
+    "security operations",
+    "operations specialist",
+)
+
 
 class _HTMLTextExtractor(HTMLParser):
     """Lightweight HTML-to-text converter preserving block-level line breaks."""
@@ -191,6 +265,22 @@ def is_target_tech_role(title: str, department: str | None = None) -> bool:
     )
 
 
+def is_tech_role(title: str) -> bool:
+    """Classify whether the job function is technical, independent of department."""
+    normalized = _norm_token(title)
+    padded_title = f" {normalized} "
+    if any(f" {keyword} " in padded_title for keyword in _NON_TECH_ROLE_KEYWORDS):
+        return False
+
+    if " solutions architect " in padded_title:
+        return any(
+            f" {context} " in padded_title
+            for context in ("cloud", "software", "data", "platform", "systems", "security")
+        )
+
+    return any(f" {keyword} " in padded_title for keyword in _IS_TECH_TITLE_KEYWORDS)
+
+
 def infer_remote_type(title: str, location: str | None, description: str = "") -> str:
     """Infer remote_type ('remote', 'hybrid', 'onsite', 'unknown') from job fields."""
     header = f"{title} {location or ''}".lower()
@@ -254,7 +344,7 @@ def infer_role_type(title: str, description: str = "") -> str:
 
 
 def infer_seniority(title: str) -> str:
-    """Tag seniority level so matchers can prioritize intern/new-grad and down-rank senior."""
+    """Tag seniority so matchers can distinguish new graduates from junior roles."""
     t = title.lower()
     if any(kw in t for kw in ("intern", "internship", "co-op", "coop", "trainee")):
         return "intern"
@@ -265,6 +355,12 @@ def infer_seniority(title: str) -> str:
             "university grad",
             "campus",
             "fresher",
+        )
+    ):
+        return "new_grad"
+    if any(
+        kw in t
+        for kw in (
             "entry level",
             "entry-level",
             "junior",
@@ -277,7 +373,7 @@ def infer_seniority(title: str) -> str:
             "l3",
         )
     ):
-        return "new_grad"
+        return "junior"
     if any(
         kw in t
         for kw in (

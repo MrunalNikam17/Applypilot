@@ -57,18 +57,20 @@ async def _run(args: argparse.Namespace) -> None:
     print("\n=== Ingestion Summary ===")
     print(
         f"{'Source':14s} | {'Fetched':>8s} | {'Inserted':>8s} | "
-        f"{'Updated':>8s} | {'Dupes':>8s} | {'Errors':>6s}"
+        f"{'Updated':>8s} | {'Skip-limit':>10s} | {'Skip-dupe':>9s} | {'Failed':>6s}"
     )
-    print("-" * 68)
+    print("-" * 106)
     for src, st in sorted(summary.by_source.items()):
         print(
             f"{src:14s} | {st.fetched_count:8d} | {st.inserted_count:8d} | "
-            f"{st.updated_count:8d} | {st.duplicate_count:8d} | {st.error_count:6d}"
+            f"{st.updated_count:8d} | {st.skipped_limit:10d} | "
+            f"{st.skipped_duplicate:9d} | {st.failed_count:6d}"
         )
-    print("-" * 68)
+    print("-" * 106)
     print(
         f"{'TOTAL':14s} | {summary.total_fetched:8d} | {summary.total_inserted:8d} | "
-        f"{summary.total_updated:8d} | {summary.total_duplicates:8d} | {summary.total_errors:6d}"
+        f"{summary.total_updated:8d} | {summary.total_skipped_limit:10d} | "
+        f"{summary.total_skipped_duplicate:9d} | {summary.total_failed:6d}"
     )
     print(
         f"\nLLM extraction: {summary.total_llm_success} succeeded, "
@@ -79,7 +81,12 @@ async def _run(args: argparse.Namespace) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run ApplyPilot job ingestion pipeline.")
-    parser.add_argument("--limit", type=int, default=None, help="Max total jobs to process")
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Max jobs to process per source (negative values disable the limit)",
+    )
     parser.add_argument(
         "--llm-limit",
         type=int,
