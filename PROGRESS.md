@@ -404,8 +404,9 @@
 
 ## Phase 2B - Component-based match scoring
 
-### Step 0 - Plan corrections and retrieval performance (in progress)
+### Step 0 - Plan corrections and retrieval performance (complete)
 - Corrected the Phase 2A IDF/coverage plan: coverage is job-centric, null when the job has no extracted required skills, and null components are excluded with score weights renormalized. Raw IDF stays unchanged; score-time clipping defaults to [0.5, 3.0].
 - Added configurable score-time IDF bounds and semantic skill-match threshold (default 0.82).
 - Reworked BM25 retrieval to cache the built index per engine/filter set and reuse it while its job-update and required-skill fingerprint is unchanged.
-- BM25 warm-query timing and one CPU cross-encoder timing on 20 candidates remain to be measured and recorded.
+- Real PostgreSQL retrieval: cold BM25=1,848.1 ms; warm BM25=85.8 ms (same process, cached corpus); dense=6.8 ms and RRF=14.8 ms on the warm run.
+- CPU cross-encoder benchmark on 20 candidates: model load=231,207.3 ms; inference=10,021.4 ms; total cold call=241,228.7 ms. The reranker remains disabled by default.

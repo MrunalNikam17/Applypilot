@@ -27,6 +27,16 @@ _INDIA_LOCATION_TERMS = (
 )
 
 
+def classify_job_location(location: str | None, remote_type: str) -> str:
+    """Classify a job for soft match scoring using the hard-filter bucket order."""
+    location_text = (location or "").casefold()
+    if any(term in location_text for term in _INDIA_LOCATION_TERMS):
+        return "india"
+    if remote_type == "remote":
+        return "remote"
+    return "global"
+
+
 def _india_location_clause() -> ColumnElement[bool]:
     return or_(*(Job.location.ilike(f"%{term}%") for term in _INDIA_LOCATION_TERMS))
 

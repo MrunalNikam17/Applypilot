@@ -1,0 +1,596 @@
+"""Deterministic, component-based match scoring and persistence."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings, get_settings
+from app.db.models import (
+    Job,
+    JobSkill,
+    Match,
+    Profile,
+    ProfileProjectEmbedding,
+    ProfileSkill,
+    SkillStats,
+    SkillsTaxonomy,
+)
+from app.matching.embeddings import (
+    embedding_fingerprint,
+    profile_embedding_text,
+    profile_project_text,
+)
+from app.matching.filters import build_hard_filters, classify_job_location
+from app.profile.schema import ProfileSchema
+
+_NORMALIZE_RE = re.compile(r"[^a-z0-9]+")
+
+
+@dataclass(frozen=True)
+class ProfileSkillEvidence:
+    """A profile skill, its recognized aliases, and supporting evidence IDs."""
+
+    canonical: str
+    aliases: tuple[str, ...]
+    evidence_refs: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class MatchComputation:
+    """A persisted match candidate with its deterministic component breakdown."""
+
+    job_id: int
+    score: float
+    components: dict[str, Any]
+    profile_hash: str
+    weights_version: str
+
+
+def normalize_skill_term(term: str) -> str:
+    """Normalize punctuation and casing for canonical/alias identity matching."""
+    return _NORMALIZE_RE.sub("", term.casefold())
+
+
+def clip_idf_weight(raw_weight: float, settings: Settings | None = None) -> float:
+    """Clip raw IDF at score time without modifying the stored source statistic."""
+    config = settings or get_settings()
+    if config.match_idf_min_weight > config.match_idf_max_weight:
+        raise ValueError("The minimum IDF score weight cannot exceed the maximum.")
+    if not math.isfinite(raw_weight):
+        raise ValueError("IDF weights must be finite.")
+    return min(config.match_idf_max_weight, max(config.match_idf_min_weight, raw_weight))
+
+
+def cosine_similarity(left: Sequence[float], right: Sequence[float]) -> float:
+    """Compute cosine similarity with explicit dimension and zero-vector handling."""
+    if len(left) != len(right):
+        raise ValueError("Embedding vectors must have equal dimensions.")
+    left_norm = math.sqrt(sum(value * value for value in left))
+    right_norm = math.sqrt(sum(value * value for value in right))
+    if left_norm == 0.0 or right_norm == 0.0:
+        return 0.0
+    similarity = sum(a * b for a, b in zip(left, right, strict=True))
+    return max(-1.0, min(1.0, similarity / (left_norm * right_norm)))
+
+
+def weighted_coverage(
+    job_skills: Sequence[str],
+    matched_credits: Mapping[str, float],
+    raw_idf_weights: Mapping[str, float],
+    settings: Settings | None = None,
+) -> float | None:
+    """Compute coverage from the job's weighted skill set; no skills means null."""
+    if not job_skills:
+        return None
+    config = settings or get_settings()
+    denominator = 0.0
+    numerator = 0.0
+    for skill in sorted(set(job_skills)):
+        if skill not in raw_idf_weights:
+            raise ValueError(f"Missing raw IDF weight for skill: {skill}")
+        weight = clip_idf_weight(raw_idf_weights[skill], config)
+        denominator += weight
+        numerator += weight * max(0.0, min(1.0, matched_credits.get(skill, 0.0)))
+    if denominator == 0.0:
+        raise ValueError("Coverage denominator must be positive.")
+    return numerator / denominator
+
+
+def normalize_semantic_scores(
+    scores: Mapping[int, float | None],
+) -> dict[int, float | None]:
+    """Min-max scale observed candidate similarities; constant distributions are neutral."""
+    observed = [score for score in scores.values() if score is not None]
+    if not observed:
+        return {job_id: None for job_id in scores}
+    minimum = min(observed)
+    maximum = max(observed)
+    if math.isclose(minimum, maximum):
+        return {job_id: (0.5 if score is not None else None) for job_id, score in scores.items()}
+    width = maximum - minimum
+    return {
+        job_id: ((score - minimum) / width if score is not None else None)
+        for job_id, score in scores.items()
+    }
+
+
+def compute_level_fit(job: Job, settings: Settings | None = None) -> float:
+    """Estimate experience fit, using title-derived labels only as a soft adjustment."""
+    config = settings or get_settings()
+    candidate_years = (
+        config.match_candidate_min_experience_years
+        + config.match_candidate_max_experience_years
+    ) / 2.0
+    if job.min_exp is None:
+        fit = 0.75
+    else:
+        shortfall = max(0.0, job.min_exp - candidate_years)
+        fit = max(0.0, 1.0 - shortfall / 5.0)
+    if job.max_exp is not None and candidate_years > job.max_exp:
+        fit -= min((candidate_years - job.max_exp) * 0.05, 0.2)
+
+    seniority_adjustments = {
+        "intern": 0.10,
+        "new_grad": 0.08,
+        "junior": 0.05,
+        "mid": 0.0,
+        "senior": -0.15,
+        "staff": -0.25,
+    }
+    fit += seniority_adjustments.get(job.seniority, 0.0)
+    if job.role_type == "intern":
+        fit += 0.15 if config.match_candidate_has_internship else 0.05
+    return max(0.0, min(1.0, fit))
+
+
+def compute_location_fit(job: Job, settings: Settings | None = None) -> float:
+    """Return a configurable soft location preference score."""
+    config = settings or get_settings()
+    weights = {
+        "india": config.match_location_india_weight,
+        "remote": config.match_location_remote_weight,
+        "global": config.match_location_global_weight,
+    }
+    bucket = classify_job_location(job.location, job.remote_type)
+    return weights[bucket]
+
+
+def calculate_weighted_score(
+    components: Mapping[str, float | None],
+    settings: Settings | None = None,
+) -> float:
+    """Return the deterministic 0-100 weighted score, renormalizing null components."""
+    config = settings or get_settings()
+    weights = {
+        "required_skill_coverage": config.match_required_skill_weight,
+        "nice_to_have_coverage": config.match_nice_to_have_weight,
+        "semantic_fit": config.match_semantic_weight,
+        "level_fit": config.match_level_weight,
+        "location_fit": config.match_location_weight,
+    }
+    active = {
+        key: (value, weights[key])
+        for key, value in components.items()
+        if key in weights and value is not None
+    }
+    if not active:
+        raise ValueError("At least one match component must be available.")
+    if any(not 0.0 <= value <= 1.0 for value, _ in active.values()):
+        raise ValueError("Match components must be in the range [0, 1].")
+    total_weight = sum(weight for _, weight in active.values())
+    if total_weight <= 0.0:
+        raise ValueError("At least one active match component must have positive weight.")
+    weighted_sum = sum(value * weight for value, weight in active.values())
+    return round(100.0 * weighted_sum / total_weight, 4)
+
+
+def _profile_skills(
+    profile: Profile,
+    profile_skill_rows: Sequence[ProfileSkill],
+    parsed_profile: ProfileSchema,
+    taxonomy: Mapping[str, SkillsTaxonomy],
+) -> list[ProfileSkillEvidence]:
+    parsed_by_name = {
+        skill.canonical: skill for skill in parsed_profile.skills
+    }
+    stored_by_name = {row.skill_canonical: row for row in profile_skill_rows}
+    names = sorted(set(parsed_by_name) | set(stored_by_name))
+    evidence: list[ProfileSkillEvidence] = []
+    for canonical in names:
+        parsed_skill = parsed_by_name.get(canonical)
+        stored_skill = stored_by_name.get(canonical)
+        taxonomy_entry = taxonomy.get(canonical)
+        aliases = set(taxonomy_entry.aliases if taxonomy_entry else [])
+        if parsed_skill is not None:
+            aliases.update(parsed_skill.source_terms)
+        refs = set(parsed_skill.evidence_refs if parsed_skill else [])
+        refs.update(stored_skill.evidence_refs if stored_skill else [])
+        evidence.append(
+            ProfileSkillEvidence(
+                canonical=canonical,
+                aliases=tuple(sorted(aliases)),
+                evidence_refs=tuple(sorted(refs)),
+            )
+        )
+    return evidence
+
+
+def _match_job_skill(
+    job_skill: str,
+    profile_skills: Sequence[ProfileSkillEvidence],
+    taxonomy: Mapping[str, SkillsTaxonomy],
+    skill_vectors: Mapping[str, Sequence[float]],
+    settings: Settings,
+) -> dict[str, Any] | None:
+    job_terms = {normalize_skill_term(job_skill)}
+    job_taxonomy = taxonomy.get(job_skill)
+    if job_taxonomy is not None:
+        job_terms.update(normalize_skill_term(alias) for alias in job_taxonomy.aliases)
+
+    ordered_profile = sorted(profile_skills, key=lambda skill: skill.canonical)
+    for profile_skill in ordered_profile:
+        if normalize_skill_term(profile_skill.canonical) == normalize_skill_term(job_skill):
+            return {
+                "canonical": job_skill,
+                "profile_skill": profile_skill.canonical,
+                "match_type": "exact",
+                "credit": 1.0,
+                "similarity": None,
+                "evidence_refs": list(profile_skill.evidence_refs),
+            }
+
+    for profile_skill in ordered_profile:
+        profile_terms = {normalize_skill_term(profile_skill.canonical)}
+        profile_terms.update(normalize_skill_term(alias) for alias in profile_skill.aliases)
+        profile_taxonomy = taxonomy.get(profile_skill.canonical)
+        if profile_taxonomy is not None:
+            profile_terms.update(
+                normalize_skill_term(alias) for alias in profile_taxonomy.aliases
+            )
+        if job_terms & profile_terms:
+            return {
+                "canonical": job_skill,
+                "profile_skill": profile_skill.canonical,
+                "match_type": "alias",
+                "credit": 1.0,
+                "similarity": None,
+                "evidence_refs": list(profile_skill.evidence_refs),
+            }
+
+    job_vector = skill_vectors.get(job_skill)
+    if job_vector is None or settings.match_skill_semantic_threshold >= 1.0:
+        return None
+    partial: tuple[float, ProfileSkillEvidence] | None = None
+    for profile_skill in ordered_profile:
+        profile_vector = skill_vectors.get(profile_skill.canonical)
+        if profile_vector is None:
+            continue
+        similarity = cosine_similarity(job_vector, profile_vector)
+        if similarity < settings.match_skill_semantic_threshold:
+            continue
+        if partial is None or similarity > partial[0]:
+            partial = (similarity, profile_skill)
+    if partial is None:
+        return None
+    similarity, profile_skill = partial
+    credit = min(
+        1.0,
+        max(
+            0.0,
+            (similarity - settings.match_skill_semantic_threshold)
+            / (1.0 - settings.match_skill_semantic_threshold),
+        ),
+    )
+    return {
+        "canonical": job_skill,
+        "profile_skill": profile_skill.canonical,
+        "match_type": "semantic",
+        "credit": credit,
+        "similarity": round(similarity, 6),
+        "evidence_refs": list(profile_skill.evidence_refs),
+    }
+
+
+def compute_skill_components(
+    required_skills: Sequence[str],
+    nice_to_have_skills: Sequence[str],
+    profile_skills: Sequence[ProfileSkillEvidence],
+    taxonomy: Mapping[str, SkillsTaxonomy],
+    skill_vectors: Mapping[str, Sequence[float]],
+    raw_idf_weights: Mapping[str, float],
+    settings: Settings | None = None,
+) -> dict[str, Any]:
+    """Compute job-centric required/nice coverage and skill-level evidence details."""
+    config = settings or get_settings()
+
+    required = sorted(set(required_skills))
+    nice_to_have = sorted(set(nice_to_have_skills) - set(required))
+    matched: list[dict[str, Any]] = []
+    missing: list[dict[str, Any]] = []
+    partial: list[dict[str, Any]] = []
+    credit_by_skill: dict[str, float] = {}
+    required_set = set(required)
+
+    for canonical in sorted(set(required) | set(nice_to_have)):
+        if canonical not in raw_idf_weights:
+            raise ValueError(f"Missing raw IDF weight for skill: {canonical}")
+        match = _match_job_skill(
+            canonical, profile_skills, taxonomy, skill_vectors, config
+        )
+        required_flag = canonical in required_set
+        weight = clip_idf_weight(raw_idf_weights[canonical], config)
+        if match is None:
+            missing.append(
+                {
+                    "canonical": canonical,
+                    "required": required_flag,
+                    "idf_weight": weight,
+                }
+            )
+            continue
+        match["required"] = required_flag
+        match["idf_weight"] = weight
+        matched.append(match)
+        credit_by_skill[canonical] = float(match["credit"])
+        if match["match_type"] == "semantic":
+            partial.append(match.copy())
+
+    return {
+        "required_skill_coverage": weighted_coverage(
+            required, credit_by_skill, raw_idf_weights, config
+        ),
+        "nice_to_have_coverage": weighted_coverage(
+            nice_to_have, credit_by_skill, raw_idf_weights, config
+        ),
+        "matched_skills": matched,
+        "missing_skills": missing,
+        "partial_matches": partial,
+    }
+
+
+def _semantic_similarity(
+    job: Job,
+    profile_vector: Sequence[float] | None,
+    project_vectors: Mapping[str, Sequence[float]],
+) -> tuple[float | None, str | None]:
+    if job.embedding is None:
+        return None, None
+    comparisons: list[tuple[float, str | None]] = []
+    if profile_vector is not None:
+        comparisons.append((cosine_similarity(job.embedding, profile_vector), None))
+    comparisons.extend(
+        (cosine_similarity(job.embedding, vector), project_id)
+        for project_id, vector in sorted(project_vectors.items())
+    )
+    if not comparisons:
+        return None, None
+    best_similarity, best_project_id = max(
+        comparisons,
+        key=lambda item: (item[0], item[1] or ""),
+    )
+    return best_similarity, best_project_id
+
+
+def _profile_hash(profile: Profile, profile_skill_rows: Sequence[ProfileSkill]) -> str:
+    content = {
+        "parsed_json": profile.parsed_json,
+        "raw_resume_text": profile.raw_resume_text,
+        "profile_skills": [
+            {
+                "canonical": row.skill_canonical,
+                "level": row.level,
+                "evidence_refs": sorted(row.evidence_refs),
+            }
+            for row in sorted(profile_skill_rows, key=lambda item: item.skill_canonical)
+        ],
+    }
+    serialized = json.dumps(content, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(serialized.encode()).hexdigest()
+
+
+def _candidate_set_hash(
+    jobs: Sequence[Job],
+    skill_rows: Sequence[JobSkill],
+) -> str:
+    digest = hashlib.sha256()
+    for job in sorted(jobs, key=lambda item: item.id):
+        digest.update(
+            f"job:{job.id}:{job.updated_at.isoformat()}:{job.embedding_hash or ''}\n".encode()
+        )
+    for row in sorted(
+        skill_rows,
+        key=lambda item: (item.job_id, item.skill_canonical, item.source),
+    ):
+        digest.update(
+            f"skill:{row.job_id}:{row.skill_canonical}:{row.required}:{row.source}\n".encode()
+        )
+    return digest.hexdigest()
+
+
+def compute_profile_matches(
+    db: Session,
+    profile: Profile,
+    *,
+    settings: Settings | None = None,
+) -> list[MatchComputation]:
+    """Compute all components and scores for jobs passing the current hard filters."""
+    config = settings or get_settings()
+    jobs = db.scalars(
+        select(Job).where(*build_hard_filters(config)).order_by(Job.id)
+    ).all()
+    if not jobs:
+        return []
+
+    job_ids = [job.id for job in jobs]
+    skill_rows = db.scalars(
+        select(JobSkill)
+        .where(JobSkill.job_id.in_(job_ids))
+        .order_by(JobSkill.job_id, JobSkill.skill_canonical, JobSkill.source)
+    ).all()
+    profile_skill_rows = db.scalars(
+        select(ProfileSkill)
+        .where(ProfileSkill.profile_id == profile.id)
+        .order_by(ProfileSkill.skill_canonical)
+    ).all()
+    parsed_profile = ProfileSchema.model_validate(profile.parsed_json)
+    taxonomy_entries = db.scalars(select(SkillsTaxonomy)).all()
+    taxonomy = {entry.canonical: entry for entry in taxonomy_entries}
+    raw_idf_weights = {
+        row.skill_canonical: row.idf_weight
+        for row in db.scalars(select(SkillStats)).all()
+    }
+    skill_vectors = {
+        entry.canonical: entry.embedding
+        for entry in taxonomy_entries
+        if entry.embedding is not None
+    }
+    candidate_skills = _profile_skills(
+        profile, profile_skill_rows, parsed_profile, taxonomy
+    )
+
+    expected_profile_fingerprint = embedding_fingerprint(
+        config.embedding_model, profile_embedding_text(profile)
+    )
+    if profile.embedding is None or profile.embedding_hash != expected_profile_fingerprint:
+        raise ValueError("Profile embedding is missing or stale; run scripts/embed_data.py.")
+
+    project_vectors: dict[str, Sequence[float]] = {}
+    project_rows = db.scalars(
+        select(ProfileProjectEmbedding)
+        .where(ProfileProjectEmbedding.profile_id == profile.id)
+        .order_by(ProfileProjectEmbedding.project_id)
+    ).all()
+    project_rows_by_id = {project_row.project_id: project_row for project_row in project_rows}
+    for index, project in enumerate(parsed_profile.projects, start=1):
+        project_id = project.id or f"project-{index}"
+        project_embedding_row = project_rows_by_id.get(project_id)
+        expected_hash = embedding_fingerprint(
+            config.embedding_model, profile_project_text(project)
+        )
+        if (
+            project_embedding_row is None
+            or project_embedding_row.embedding_hash != expected_hash
+        ):
+            raise ValueError(
+                "A profile project embedding is missing or stale; run scripts/embed_data.py."
+            )
+        project_vectors[project_id] = project_embedding_row.embedding
+
+    grouped_skills: dict[int, dict[str, bool]] = {}
+    for skill_row in skill_rows:
+        current = grouped_skills.setdefault(skill_row.job_id, {})
+        current[skill_row.skill_canonical] = (
+            current.get(skill_row.skill_canonical, False) or skill_row.required
+        )
+
+    candidate_hash = _candidate_set_hash(jobs, skill_rows)
+    raw_semantic: dict[int, float | None] = {}
+    best_projects: dict[int, str | None] = {}
+    for job in jobs:
+        similarity, best_project_id = _semantic_similarity(
+            job, profile.embedding, project_vectors
+        )
+        raw_semantic[job.id] = similarity
+        best_projects[job.id] = best_project_id
+    semantic_fit_by_job = normalize_semantic_scores(raw_semantic)
+    profile_hash = _profile_hash(profile, profile_skill_rows)
+    computations: list[MatchComputation] = []
+
+    for job in jobs:
+        skill_status = grouped_skills.get(job.id, {})
+        required = sorted(skill for skill, is_required in skill_status.items() if is_required)
+        nice_to_have = sorted(
+            skill for skill, is_required in skill_status.items() if not is_required
+        )
+        skill_components = compute_skill_components(
+            required,
+            nice_to_have,
+            candidate_skills,
+            taxonomy,
+            skill_vectors,
+            raw_idf_weights,
+            config,
+        )
+        semantic_fit = semantic_fit_by_job[job.id]
+        components: dict[str, Any] = {
+            **skill_components,
+            "semantic_fit": semantic_fit,
+            "semantic_similarity": raw_semantic[job.id],
+            "semantic_best_project_id": best_projects[job.id],
+            "level_fit": compute_level_fit(job, config),
+            "location_fit": compute_location_fit(job, config),
+            "location_bucket": classify_job_location(job.location, job.remote_type),
+            "job_title": job.title,
+            "company": job.company,
+            "location": job.location,
+            "candidate_set_hash": candidate_hash,
+        }
+        score = calculate_weighted_score(components, config)
+        computations.append(
+            MatchComputation(
+                job_id=job.id,
+                score=score,
+                components=components,
+                profile_hash=profile_hash,
+                weights_version=config.match_weights_version,
+            )
+        )
+    return computations
+
+
+def persist_match_computations(
+    db: Session,
+    profile_id: int,
+    computations: Sequence[MatchComputation],
+) -> int:
+    """Upsert component scores in bounded commits, preserving only valid explanations."""
+    if not computations:
+        return 0
+    existing = {
+        row.job_id: row
+        for row in db.scalars(
+            select(Match).where(
+                Match.profile_id == profile_id,
+                Match.job_id.in_([item.job_id for item in computations]),
+            )
+        ).all()
+    }
+    now = datetime.now(UTC)
+    for item in computations:
+        row = existing.get(item.job_id)
+        if row is None:
+            row = Match(
+                profile_id=profile_id,
+                job_id=item.job_id,
+                score=item.score,
+                components_json=item.components,
+                explanation="",
+                weights_version=item.weights_version,
+                profile_hash=item.profile_hash,
+                computed_at=now,
+            )
+            db.add(row)
+        else:
+            cache_valid = (
+                row.profile_hash == item.profile_hash
+                and row.weights_version == item.weights_version
+            )
+            row.score = item.score
+            row.components_json = item.components
+            row.weights_version = item.weights_version
+            row.profile_hash = item.profile_hash
+            row.computed_at = now
+            if not cache_valid:
+                row.explanation = ""
+    db.commit()
+    return len(computations)

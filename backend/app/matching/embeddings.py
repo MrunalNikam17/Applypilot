@@ -13,8 +13,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.db.models import Job, JobSkill, Profile, SkillsTaxonomy
+from app.db.models import Job, JobSkill, Profile, ProfileProjectEmbedding, SkillsTaxonomy
 from app.extraction.jd_extractor import strip_boilerplate_sections
+from app.profile.schema import ProjectRecord
 
 EMBEDDING_DIMENSION = 384
 DEFAULT_BATCH_SIZE = 64
@@ -40,6 +41,7 @@ class EmbeddingRunStats:
     jobs: EmbeddingBatchStats
     taxonomy: EmbeddingBatchStats
     profiles: EmbeddingBatchStats
+    projects: EmbeddingBatchStats
     elapsed_seconds: float
 
 
@@ -182,6 +184,82 @@ def profile_embedding_text(profile: Profile) -> str:
     )
 
 
+def profile_project_text(project: ProjectRecord) -> str:
+    """Serialize an individual project for profile-to-job semantic comparison."""
+    return (
+        f"Project: {project.name}\n"
+        f"Description: {project.description}\n"
+        f"Technology stack: {', '.join(project.tech_stack)}\n"
+        f"Metrics: {', '.join(project.metrics)}"
+    )
+
+
+def embed_profile_projects(
+    db: Session,
+    encoder: object,
+    *,
+    model_name: str,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+) -> EmbeddingBatchStats:
+    """Embed changed projects separately and remove vectors for deleted projects."""
+    started = time.perf_counter()
+    profiles = db.scalars(select(Profile).order_by(Profile.id)).all()
+    projects_to_embed: list[tuple[int, str, str, str]] = []
+    expected_keys: set[tuple[int, str]] = set()
+    existing = {
+        (row.profile_id, row.project_id): row
+        for row in db.scalars(select(ProfileProjectEmbedding)).all()
+    }
+
+    for profile in profiles:
+        raw_projects = profile.parsed_json.get("projects", [])
+        if not isinstance(raw_projects, list):
+            raise ValueError(f"Profile {profile.id} projects must be a list.")
+        for index, raw_project in enumerate(raw_projects, start=1):
+            project = ProjectRecord.model_validate(raw_project)
+            project_id = project.id or f"project-{index}"
+            text = profile_project_text(project)
+            fingerprint = embedding_fingerprint(model_name, text)
+            key = (profile.id, project_id)
+            expected_keys.add(key)
+            row = existing.get(key)
+            if row is None or row.embedding_hash != fingerprint:
+                projects_to_embed.append((profile.id, project_id, text, fingerprint))
+
+    updated = 0
+    for batch in _batched(projects_to_embed, batch_size):
+        vectors = _encode_batch(encoder, [item[2] for item in batch], batch_size)
+        for (profile_id, project_id, _, fingerprint), vector in zip(batch, vectors, strict=True):
+            row = existing.get((profile_id, project_id))
+            if row is None:
+                row = ProfileProjectEmbedding(
+                    profile_id=profile_id,
+                    project_id=project_id,
+                    embedding=vector,
+                    embedding_hash=fingerprint,
+                )
+                db.add(row)
+            else:
+                row.embedding = vector
+                row.embedding_hash = fingerprint
+            updated += 1
+        db.commit()
+
+    removed = 0
+    for key, row in existing.items():
+        if key not in expected_keys:
+            db.delete(row)
+            removed += 1
+    if removed:
+        db.commit()
+
+    return EmbeddingBatchStats(
+        updated=updated,
+        skipped=len(expected_keys) - updated,
+        elapsed_seconds=time.perf_counter() - started,
+    )
+
+
 def embed_profiles(
     db: Session,
     encoder: object,
@@ -231,9 +309,13 @@ def embed_all(
     profiles = embed_profiles(
         db, encoder, model_name=model_name, batch_size=batch_size
     )
+    projects = embed_profile_projects(
+        db, encoder, model_name=model_name, batch_size=batch_size
+    )
     return EmbeddingRunStats(
         jobs=jobs,
         taxonomy=taxonomy,
         profiles=profiles,
+        projects=projects,
         elapsed_seconds=time.perf_counter() - started,
     )

@@ -40,6 +40,10 @@ def main() -> None:
         f"unchanged profiles skipped: {stats.profiles.skipped}; "
         f"total batch time: {stats.elapsed_seconds:.2f}s."
     )
+    print(
+        f"Project vectors embedded: {stats.projects.updated}; "
+        f"unchanged projects skipped: {stats.projects.skipped}."
+    )
 
 
 if __name__ == "__main__":

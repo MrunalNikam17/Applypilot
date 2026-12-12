@@ -190,6 +190,19 @@ class Profile(Base):
     )
 
 
+class ProfileProjectEmbedding(Base):
+    """Content-addressed embedding for one project in a candidate profile."""
+
+    __tablename__ = "profile_project_embeddings"
+
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), primary_key=True
+    )
+    project_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    embedding: Mapped[list[float]] = mapped_column(VectorType(384), nullable=False)
+    embedding_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
 class ProfileSkill(Base):
     """Candidate skill linked to evidence references in the parsed profile."""
 
@@ -225,6 +238,12 @@ class Match(Base):
         ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
     )
     score: Mapped[float] = mapped_column(Float, nullable=False)
+    weights_version: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="legacy-v0", server_default="legacy-v0"
+    )
+    profile_hash: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="", server_default=""
+    )
     components_json: Mapped[dict[str, Any]] = mapped_column(
         JsonDictType(), nullable=False, default=dict
     )
