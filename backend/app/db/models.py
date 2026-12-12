@@ -227,6 +227,10 @@ class Match(Base):
 
     __tablename__ = "matches"
     __table_args__ = (
+        CheckConstraint(
+            "explanation_source IS NULL OR explanation_source IN ('llm', 'template')",
+            name="ck_matches_explanation_source",
+        ),
         UniqueConstraint("profile_id", "job_id", name="uq_matches_profile_job"),
     )
 
@@ -248,6 +252,7 @@ class Match(Base):
         JsonDictType(), nullable=False, default=dict
     )
     explanation: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    explanation_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
     computed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

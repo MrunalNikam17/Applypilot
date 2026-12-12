@@ -14,6 +14,7 @@ from app.db.models import Job, Match, Profile, SkillsTaxonomy
 from app.matching.explanations import (
     ExplanationResponse,
     generate_grounded_explanation,
+    generate_grounded_explanation_with_source,
     get_or_generate_match_explanation,
     validate_explanation,
 )
@@ -158,6 +159,15 @@ def test_unconfigured_explanation_uses_template_without_llm_call() -> None:
 
     assert "Python" in result
     assert "autotriage" in result
+    result_with_source = asyncio.run(
+        generate_grounded_explanation_with_source(
+            _components(),
+            _taxonomy(),
+            llm_client=UnconfiguredLLM(),
+            settings=Settings(_env_file=None),
+        )
+    )
+    assert result_with_source[1] == "template"
 
 
 def test_match_explanation_is_cached_on_the_versioned_match_row() -> None:
@@ -205,3 +215,4 @@ def test_match_explanation_is_cached_on_the_versioned_match_row() -> None:
 
     assert first == second
     assert llm.calls == 1
+    assert match.explanation_source == "llm"

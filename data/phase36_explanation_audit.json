@@ -1,0 +1,39 @@
+{
+  "external_llm_note": "No external LLM calls were made; explanations were generated locally from saved components to avoid sending profile/job data to a third party.",
+  "legacy_rejections_before_regeneration": [
+    {
+      "job_id": 81,
+      "reason": "Explanation must contain 2 or 3 sentences.",
+      "title": "Frontend Chip Design Engineer"
+    },
+    {
+      "job_id": 83,
+      "reason": "Explanation must contain 2 or 3 sentences.",
+      "title": "Hardware Systems Engineer, Signal Integrity"
+    },
+    {
+      "job_id": 139,
+      "reason": "Explanation must contain 2 or 3 sentences.",
+      "title": "Forward Deployed Software Engineer"
+    },
+    {
+      "job_id": 275,
+      "reason": "Explanation must contain 2 or 3 sentences.",
+      "title": "Applied AI Engineer"
+    },
+    {
+      "job_id": 304,
+      "reason": "Explanation must contain 2 or 3 sentences.",
+      "title": "Senior React Full-stack Developer"
+    }
+  ],
+  "llm_calls": 0,
+  "llm_generated": 0,
+  "llm_rejections": null,
+  "sample_size": 100,
+  "seed": 36001,
+  "template_generated": 100,
+  "template_rejection_rate_pct": 0.0,
+  "template_rejections": [],
+  "template_ungrounded_share_pct": 0.0
+}

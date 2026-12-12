@@ -8,7 +8,10 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.db.base import Base
 from app.db.models import Job
-from app.matching.filters import build_hard_filters
+from app.matching.filters import (
+    build_hard_filters,
+    is_target_domain_included,
+)
 
 
 def _settings(**overrides: object) -> Settings:
@@ -34,12 +37,13 @@ def _job(
     seniority: str = "mid",
     min_exp: float | None = 2.0,
     domain: str = "backend",
+    title: str = "Engineer",
 ) -> Job:
     return Job(
         source="test",
         external_id=external_id,
         company="Example",
-        title="Engineer",
+        title=title,
         description_raw="",
         location=location,
         is_tech=is_tech,
@@ -146,6 +150,10 @@ def test_target_domain_filter_can_be_configured_or_disabled() -> None:
                 _job("devops", domain="devops"),
                 _job("mobile", domain="mobile"),
                 _job("hardware", domain="hardware"),
+                _job("other-swe", domain="other", title="Senior Software Engineer"),
+                _job("other-sde", domain="other", title="SDE II"),
+                _job("other-security-swe", domain="other", title="Software Engineer, Security"),
+                _job("other-data", domain="other", title="Data Scientist"),
             ]
         )
         db.commit()
@@ -169,9 +177,33 @@ def test_target_domain_filter_can_be_configured_or_disabled() -> None:
             ).all()
         )
 
-    assert default_domains == {"backend"}
-    assert enabled_security == {"backend", "security"}
-    assert all_domains == {"backend", "security", "devops", "mobile", "hardware"}
+    assert default_domains == {"backend", "other-swe", "other-sde"}
+    assert enabled_security == {
+        "backend",
+        "security",
+        "other-swe",
+        "other-sde",
+    }
+    assert all_domains == {
+        "backend",
+        "security",
+        "devops",
+        "mobile",
+        "hardware",
+        "other-swe",
+        "other-sde",
+        "other-security-swe",
+        "other-data",
+    }
+
+
+def test_swe_domain_exception_rejects_excluded_specialties() -> None:
+    domains = ("ai_ml", "data", "backend", "fullstack")
+
+    assert is_target_domain_included("other", "Software Engineer II", domains)
+    assert not is_target_domain_included("other", "Software Engineer - Security", domains)
+    assert not is_target_domain_included("other", "Data Scientist", domains)
+    assert is_target_domain_included("security", "Security Engineer", ("security",))
 
 
 def test_filter_settings_can_disable_default_restrictions() -> None:

@@ -156,6 +156,10 @@ def test_match_sorted_jobs_accepts_allowlisted_json_filters(
     assert response.status_code == 200
     assert response.json()["total"] == 1
     assert response.json()["items"][0]["company"] == "Example"
+    assert response.json()["items"][0]["eligibility"] == {
+        "level_fit": 0.95,
+        "location_fit": 1.0,
+    }
     assert invalid.status_code == 422
 
 
@@ -171,8 +175,12 @@ def test_match_detail_returns_components_explanation_and_suggestions(
     payload = response.json()
     assert payload["score"] > 0.0
     assert payload["components"]["required_skill_coverage"] == 1.0
+    assert "nice_to_have_coverage" not in payload["components"]
+    assert payload["eligibility"] == {"level_fit": 0.95, "location_fit": 1.0}
+    assert payload["bonus_skills_matched"] == []
     assert payload["components"]["semantic_best_project_id"] is None
     assert len(payload["explanation"].split(". ")) == 2
+    assert payload["explanation_source"] == "template"
     assert payload["improvement_suggestions"] == []
 
 

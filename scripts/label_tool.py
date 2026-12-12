@@ -27,7 +27,10 @@ from app.db.models import (  # noqa: E402
     Profile,
 )
 from app.db.session import get_session_factory  # noqa: E402
-from app.matching.filters import normalize_location_bucket, target_domains  # noqa: E402
+from app.matching.filters import (  # noqa: E402
+    normalize_location_bucket,
+    target_domain_clause,
+)
 from app.matching.scoring import effective_weights_version, profile_hash_for  # noqa: E402
 from app.profile.routes import DEFAULT_PROFILE_USER_ID  # noqa: E402
 
@@ -185,11 +188,7 @@ def load_label_candidates(db: Session, profile: Profile) -> list[LabelCandidate]
             Match.profile_id == profile.id,
             Match.profile_hash == profile_hash,
             Match.weights_version == weights_version,
-            *(
-                [Job.domain.in_(domains)]
-                if (domains := target_domains(settings))
-                else []
-            ),
+            target_domain_clause(settings),
         )
         .order_by(Match.score.desc(), Job.id)
     ).all()

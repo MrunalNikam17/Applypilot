@@ -157,9 +157,9 @@ Nonnegative L2 (strength=1.0) stratified 5-fold CV AUC: **0.637**.
 | level_fit | 0.2582 | [0.0000, 0.5571] | 0.2205 |
 | location_fit | 0.3333 | [0.1011, 0.5540] | 0.4590 |
 
-### Skill-match and UI calibration
+### Phase 3.5 skill-match and UI calibration (historical; superseded)
 
-Skill match is the normalized weighted mean of required-skill coverage, nice-to-have coverage, and semantic fit (default component weights 0.45/0.25/0.15). Eligibility is the normalized weighted mean of level fit and location fit (0.10/0.05). Proposed final ranking score: `(0.85 × skill_match + 0.15 × eligibility)` when both groups are present; if one group is unavailable, renormalize over the available group.
+This earlier analysis included nice-to-have coverage and is retained for reproducibility only. Phase 3.6 below supersedes it: the displayed score uses required-skill coverage and semantic fit only; nice-to-have skills are informational, and eligibility stays separate.
 
 Skill-match-only metrics: nDCG@10=0.368, Precision@5=0.400, Spearman=0.147, AUC(>=1)=0.628, AUC(==2)=0.529.
 UI recommendation: badge the calibrated skill_match, not eligibility or the composite ranking score; eligibility affects ordering separately.
@@ -178,54 +178,78 @@ This mapping is fitted from only 100 labels; its uncertainty is wide and it is s
 
 ### Target-domain filter audit
 
-Outside default target domains: label 2 jobs **14 / 29**; label >= 1 jobs **36 / 71**.
-A safer future rule is to retain software-engineering/SWE-titled jobs classified `other` (while continuing to exclude explicit security, DevOps, mobile, and hardware roles).
-Seeded random sample of removed TECH jobs with domain `other` (up to 30 titles):
+Post-SWE-exception audit: label 2 jobs outside the default target domains **11 / 29**; label >= 1 jobs outside **27 / 71**. The rule is active: SWE/software-engineering titles in `other` are retained, except explicit security, DevOps, mobile, and hardware-like roles.
+The filter keeps **2,538 / 3,297** TECH jobs and removes **759**. Seeded sample of removed `other`-domain titles:
 
-- Data Science Manager, Risk
-- Forward Deployed Software Engineer, Internship
-- Forward Deployed Software Engineer, Internship - France
-- Forward Deployed Software Engineer, Internship - US Government
-- Forward Deployed Software Engineer, Internship - Warp Speed
-- Principal Software Engineer - Vector Search - Elasticsearch
-- Senior Software Engineer, Business Map
-- Senior Software Engineer, Growth
-- Senior Software Engineer, Linux Kernel
-- Senior Software Engineer, Telematics
-- Senior Software Engineer, W&B Agent - W&B
-- Senior Staff / Principal Software Engineer - Freeway Autonomy
-- Senior Staff Software Development Engineer (C / Networking / Dataplane)
-- Senior/Staff Software Engineer - Ride and Fleet Services
-- Senior/Staff Software Engineer, Core Connectivity
-- Software Engineer, Agents
-- Software Engineer, Early Career (SF)
-- Software Engineer, Internship
-- Software Engineer, New Grad - Defense
-- Software Engineer, Research Tools
+- Data Science Intern (2027 Start)
+- Data Science Intern [Summer 2027]
+- Data Science, Metrics
+- Director, Data Science
+- Embedded Software Engineer
+- Lead Research Engineer / Scientist, Reinforcement Learning
+- Member of Technical Staff (Perplexity Frontier Research)
+- Member of Technical Staff (Search Quality Analyst)
+- Member of Technical Staff (Secure Intelligence Institute)
+- Member of Technical Staff (TPM, Compute)
+- Member of Technical Staff (Web Access Engineer, Search Crawler)
+- Member of Technical Staff, Agentic Environments
+- Research Engineer
+- Research Engineer (Reinforcement Learning)
+- Research Engineer / Scientist, Pretraining Alignment
+- Research Engineer - Benchmarking
+- Research Engineer, Intern - Benchmarking
+- Research Engineer, Knowledge Team
+- Research Engineer, Post-Training Model Evaluations
+- Research Engineer, Pretraining Scaling - London
+- Research Engineer, RL Engineering
+- Research Engineer, Visual Safety
+- Senior Network Engineer
+- Senior Network Engineer
+- Senior Network Engineer (NL, India Remote or Singapore Remote)
+- Senior Staff Manager, Data Science
 - Specialist Solutions Architect (Data Warehousing)
-- Staff Software Engineer
-- Staff Software Engineer - Okta Identity Governance
-- Staff Software Engineer, Banking
-- Staff Software Engineer, Chassis
-- Staff Software Engineer, Code Forge
-- Staff Software Engineer, Contractors Product Team
-- Staff Software Engineer, Internal Products
-- Staff+ Software Engineer, Access Programs
-- Staff+ Software Engineer, Consumer
+- Staff Research Engineer, Discovery Team
+- Staff Research Engineer, Multi-Agent Scaling
+- Test Automation Engineer
 
-### Explanation validator audit
+### Explanation validator audit (Phase 3.6 regeneration)
 
-Stored sample: 100; LLM-generated identifiable: 0; template fallback identifiable: 0; blank legacy values: 100; provenance unknown for 100 saved values.
-Validator rejection rate: 100.0%; ungrounded-skill share among identifiable LLM-generated explanations: N/A (none stored with identifiable provenance).
-Five rejected records (all stored text is empty; issue is zero sentences):
+The seeded sample contains 100 labeled TECH matches. All 100 explanations were regenerated locally from saved components and stored with provenance `template`; LLM-generated=0. No external LLM request was made (not a rate-limit event). Validator rejected **0 / 100 (0%)** generated explanations; ungrounded-skill share was **0 / 100 (0%)**. LLM-only rejection and grounding rates are N/A because no LLM explanations were generated.
 
-| Job ID | Title | Stored explanation | Rejection reason |
+The five examples below are prior blank saved explanations, rejected before regeneration because each contained zero sentences:
+
+| Job ID | Title | Prior value | Rejection reason |
 |---:|---|---|---|
 | 81 | Frontend Chip Design Engineer | `[empty]` | Explanation must contain 2 or 3 sentences. |
 | 83 | Hardware Systems Engineer, Signal Integrity | `[empty]` | Explanation must contain 2 or 3 sentences. |
 | 139 | Forward Deployed Software Engineer | `[empty]` | Explanation must contain 2 or 3 sentences. |
 | 275 | Applied AI Engineer | `[empty]` | Explanation must contain 2 or 3 sentences. |
 | 304 | Senior React Full-stack Developer | `[empty]` | Explanation must contain 2 or 3 sentences. |
+
+## Phase 3.6 scoring cleanup and semantic-fit experiment
+
+The displayed skill-match raw score is `0.85 * required_skill_coverage + 0.15 * semantic_fit`, renormalized over non-null components, then mapped through the saved monotone calibration to 0-100. Nice-to-have skills are excluded from the percentage and shown only as bonus information. `level_fit` and `location_fit` remain separate eligibility outputs. Legacy scoring remains available with `MATCH_SCORE_MODE=legacy`.
+
+The fixed-weight metric calculation uses deterministic 5-fold stratified evaluation (seed 42); weights are not fit or tuned on these labels. AUC is for relevance >= 1.
+
+| Fixed score | Weights | OOF AUC | OOF Spearman |
+|---|---|---:|---:|
+| Raw skill match | required=0.85, semantic=0.15 | 0.608 | 0.099 |
+
+The semantic experiment compares three deterministic similarities on the same 100 labels. CIs are 1,000-resample percentile bootstrap 95% intervals. No AUC interval excludes chance (0.5); Spearman intervals all include zero. Keep semantic fit at 0.15.
+
+| Semantic variant | AUC [95% CI] | Spearman [95% CI] | Clears chance? |
+|---|---:|---:|---|
+| Max over project vectors | 0.581 [0.462, 0.706] | 0.131 [-0.049, 0.319] | No |
+| Whole-profile cosine | 0.536 [0.412, 0.647] | 0.113 [-0.080, 0.292] | No |
+| Title-only cosine | 0.601 [0.469, 0.717] | 0.135 [-0.057, 0.330] | No |
+
+The safer target-domain rule now keeps label-2 jobs **18 / 29** and label >= 1 jobs **44 / 71**; overall it removes **759 / 3,297 TECH** jobs. Existing labels and the 40 frozen-set rows were not modified; all 40 frozen rows remain unlabeled.
+
+| Explanation provenance | Count | Validator rejection | Ungrounded skills |
+|---|---:|---:|---:|
+| Template (local regeneration) | 100 | 0 / 100 (0%) | 0 / 100 (0%) |
+| LLM | 0 | N/A | N/A |
 
 ### Frozen holdout
 
@@ -236,7 +260,8 @@ Frozen holdout metrics are pending the user's independent labels.
 ### Limitations
 
 - Label count: 100; one labeler; no inter-annotator estimate.
-- Labels are a stratified, score-aware sample; all reported metrics and the isotonic badge mapping are conditional on that sample.
+- Labels are a stratified, score-aware sample; every metric and the isotonic badge mapping is conditional on those selection strata, not population prevalence.
 - Bootstrap intervals quantify resampling uncertainty only, not selection bias.
-- The 100 saved explanation fields are blank and no provenance column exists, so LLM/template counts and LLM-only faithfulness cannot be inferred.
-- Calibration and component estimates are especially uncertain with 100 labels.
+- Learned weights were unstable across bootstrap resamples; do not treat them as established production weights.
+- Nice-to-have coverage was null for 78% of labeled jobs.
+- Calibration, fixed-score, and component estimates have wide uncertainty with only 100 labels.

@@ -9,6 +9,8 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
@@ -34,6 +36,10 @@ from app.matching.filters import build_hard_filters, classify_job_location
 from app.profile.schema import ProfileSchema
 
 _NORMALIZE_RE = re.compile(r"[^a-z0-9]+")
+SKILL_MATCH_WEIGHTS = {
+    "required_skill_coverage": 0.85,
+    "semantic_fit": 0.15,
+}
 
 
 @dataclass(frozen=True)
@@ -158,12 +164,94 @@ def component_weights(settings: Settings | None = None) -> dict[str, float]:
     return parsed
 
 
+@lru_cache(maxsize=8)
+def _read_skill_calibration(path: str, modified_ns: int) -> tuple[list[float], list[float]]:
+    del modified_ns
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ValueError(f"Unable to read skill-match calibration: {path}") from exc
+    except json.JSONDecodeError as exc:
+        raise ValueError("Skill-match calibration file is not valid JSON.") from exc
+    x_values = payload.get("x_thresholds")
+    y_values = payload.get("y_thresholds")
+    if (
+        not isinstance(x_values, list)
+        or not isinstance(y_values, list)
+        or len(x_values) < 2
+        or len(x_values) != len(y_values)
+    ):
+        raise ValueError("Skill-match calibration needs matching threshold lists.")
+    x = [float(value) for value in x_values]
+    y = [float(value) for value in y_values]
+    if (
+        any(not math.isfinite(value) or not 0.0 <= value <= 1.0 for value in x)
+        or any(not math.isfinite(value) or not 0.0 <= value <= 2.0 for value in y)
+        or x != sorted(x)
+        or any(left >= right for left, right in zip(x, x[1:], strict=False))
+        or y != sorted(y)
+    ):
+        raise ValueError("Skill-match calibration thresholds must be finite and monotone.")
+    return x, y
+
+
+def _calibrate_skill_match(raw_score: float, settings: Settings) -> float:
+    path = settings.match_skill_calibration_file
+    try:
+        modified_ns = path.stat().st_mtime_ns
+    except OSError as exc:
+        raise ValueError(f"Unable to read skill-match calibration: {path}") from exc
+    x_values, y_values = _read_skill_calibration(str(path), modified_ns)
+    if raw_score <= x_values[0]:
+        calibrated = y_values[0]
+    elif raw_score >= x_values[-1]:
+        calibrated = y_values[-1]
+    else:
+        for index in range(1, len(x_values)):
+            if raw_score <= x_values[index]:
+                fraction = (raw_score - x_values[index - 1]) / (
+                    x_values[index] - x_values[index - 1]
+                )
+                calibrated = y_values[index - 1] + fraction * (
+                    y_values[index] - y_values[index - 1]
+                )
+                break
+    return round(calibrated * 50.0, 4)
+
+
+def calculate_match_score(
+    components: Mapping[str, float | None],
+    settings: Settings | None = None,
+) -> float:
+    """Return calibrated skill_match, or the legacy five-component score by config."""
+    config = settings or get_settings()
+    if config.match_score_mode == "legacy":
+        return calculate_weighted_score(components, config)
+    active: list[tuple[float, float]] = []
+    for name, weight in SKILL_MATCH_WEIGHTS.items():
+        value = components.get(name)
+        if value is not None:
+            active.append((float(value), weight))
+    if not active:
+        raise ValueError("At least one skill_match component must be available.")
+    if any(not 0.0 <= value <= 1.0 for value, _ in active):
+        raise ValueError("Skill_match components must be in the range [0, 1].")
+    total_weight = sum(weight for _, weight in active)
+    raw_score = sum(value * weight for value, weight in active) / total_weight
+    return _calibrate_skill_match(raw_score, config)
+
+
 def effective_weights_version(settings: Settings | None = None) -> str:
     """Bind the explicit version to every score-affecting configuration value."""
     config = settings or get_settings()
     digest_payload = {
         "base_version": config.match_weights_version,
-        "weights": component_weights(config),
+        "score_mode": config.match_score_mode,
+        "weights": (
+            component_weights(config)
+            if config.match_score_mode == "legacy"
+            else SKILL_MATCH_WEIGHTS
+        ),
         "idf_min": config.match_idf_min_weight,
         "idf_max": config.match_idf_max_weight,
         "skill_threshold": config.match_skill_semantic_threshold,
@@ -176,6 +264,15 @@ def effective_weights_version(settings: Settings | None = None) -> str:
             config.match_location_global_weight,
         ],
     }
+    if config.match_score_mode == "skill_match":
+        try:
+            calibration_bytes = config.match_skill_calibration_file.read_bytes()
+        except OSError as exc:
+            raise ValueError(
+                f"Unable to read skill-match calibration: "
+                f"{config.match_skill_calibration_file}"
+            ) from exc
+        digest_payload["calibration_sha256"] = hashlib.sha256(calibration_bytes).hexdigest()
     serialized = json.dumps(digest_payload, sort_keys=True, separators=(",", ":"))
     digest = hashlib.sha256(serialized.encode()).hexdigest()[:12]
     return f"{config.match_weights_version}:{digest}"
@@ -603,7 +700,7 @@ def compute_profile_matches(
             "location": job.location,
             "candidate_set_hash": candidate_hash,
         }
-        score = calculate_weighted_score(components, config)
+        score = calculate_match_score(components, config)
         computations.append(
             MatchComputation(
                 job_id=job.id,
@@ -666,5 +763,6 @@ def persist_match_computations(
                 row.computed_at = now
                 if not cache_valid:
                     row.explanation = ""
+                    row.explanation_source = None
         db.commit()
     return len(computations)

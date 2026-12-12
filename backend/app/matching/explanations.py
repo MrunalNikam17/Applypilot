@@ -6,7 +6,7 @@ import json
 import re
 import threading
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -21,6 +21,7 @@ logger = get_logger(__name__)
 _VALIDATION_LOCK = threading.Lock()
 _VALIDATION_ATTEMPTS = 0
 _VALIDATION_REJECTIONS = 0
+ExplanationSource = Literal["llm", "template"]
 _ABBREVIATION_PATTERN = re.compile(
     r"\b(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr)\.(?=\s)",
     re.IGNORECASE,
@@ -205,18 +206,18 @@ def _prompt_components(components: Mapping[str, Any]) -> dict[str, Any]:
     return {key: components[key] for key in allowed_fields if key in components}
 
 
-async def generate_grounded_explanation(
+async def generate_grounded_explanation_with_source(
     components: Mapping[str, Any],
     taxonomy: Mapping[str, SkillsTaxonomy],
     *,
     llm_client: LLMClient | None = None,
     settings: Settings | None = None,
-) -> str:
-    """Generate an explanation, retry one validator rejection, then use a safe template."""
+) -> tuple[str, ExplanationSource]:
+    """Generate a grounded explanation and identify whether it came from LLM or template."""
     config = settings or get_settings()
     client = llm_client or LLMClient()
     if not client.is_configured:
-        return _template_explanation(components)
+        return _template_explanation(components), "template"
 
     prompt_data = json.dumps(_prompt_components(components), sort_keys=True, ensure_ascii=False)
     retry_note = ""
@@ -240,13 +241,13 @@ async def generate_grounded_explanation(
                 "Grounded explanation generation failed; using template (%s)",
                 type(exc).__name__,
             )
-            return _template_explanation(components)
+            return _template_explanation(components), "template"
 
         explanation = response.explanation.strip()
         issues = validate_explanation(explanation, components, taxonomy)
         rejection_rate = _record_validation(bool(issues))
         if not issues:
-            return explanation
+            return explanation, "llm"
         logger.warning(
             "Rejected grounded explanation on attempt %d/2; issues=%s; rejection_rate=%.3f",
             attempt + 1,
@@ -260,7 +261,24 @@ async def generate_grounded_explanation(
             )
 
     logger.warning("Grounded explanation remained invalid after one retry; using template.")
-    return _template_explanation(components)
+    return _template_explanation(components), "template"
+
+
+async def generate_grounded_explanation(
+    components: Mapping[str, Any],
+    taxonomy: Mapping[str, SkillsTaxonomy],
+    *,
+    llm_client: LLMClient | None = None,
+    settings: Settings | None = None,
+) -> str:
+    """Generate an explanation, retry one validator rejection, then use a safe template."""
+    explanation, _ = await generate_grounded_explanation_with_source(
+        components,
+        taxonomy,
+        llm_client=llm_client,
+        settings=settings,
+    )
+    return explanation
 
 
 async def get_or_generate_match_explanation(
@@ -274,12 +292,13 @@ async def get_or_generate_match_explanation(
     """Cache explanation text on the current (job, profile hash, weight version) match row."""
     if match.explanation:
         return match.explanation
-    explanation = await generate_grounded_explanation(
+    explanation, source = await generate_grounded_explanation_with_source(
         match.components_json,
         taxonomy,
         llm_client=llm_client,
         settings=settings,
     )
     match.explanation = explanation
+    match.explanation_source = source
     db.commit()
     return explanation

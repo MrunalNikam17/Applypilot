@@ -48,7 +48,12 @@ from app.eval.metrics import (  # noqa: E402
 )
 from app.matching.embeddings import job_embedding_text, profile_embedding_text  # noqa: E402
 from app.matching.explanations import validate_explanation  # noqa: E402
-from app.matching.filters import classify_job_location, target_domains  # noqa: E402
+from app.matching.filters import (  # noqa: E402
+    classify_job_location,
+    is_target_domain_included,
+    target_domain_clause,
+    target_domains,
+)
 from app.matching.retrieval import reciprocal_rank_fusion, tokenize  # noqa: E402
 from app.matching.scoring import (  # noqa: E402
     calculate_weighted_score,
@@ -389,7 +394,9 @@ def _write_report(
     remote_types = Counter(row["job"].remote_type for row in rows)
     domains = target_domains()
     labeled_outside = sum(
-        row["job"].is_tech and row["job"].domain not in domains for row in rows
+        row["job"].is_tech
+        and not is_target_domain_included(row["job"].domain, row["job"].title, domains)
+        for row in rows
     )
     lines = [
         "# Phase 3 Evaluation Results",
@@ -761,7 +768,7 @@ def run_evaluation() -> None:
                 db.scalar(
                     select(func.count(Job.id)).where(
                         Job.is_tech.is_(True),
-                        Job.domain.in_(domains),
+                        target_domain_clause(),
                     )
                 )
                 or 0
@@ -856,11 +863,23 @@ def run_evaluation() -> None:
         }
         skill_calibration = calibration_table(labels, calibrated_skill_scores)
         label_2_outside = sum(
-            row["label"] == 2 and row["job"].is_tech and row["job"].domain not in domains
+            row["label"] == 2
+            and row["job"].is_tech
+            and not is_target_domain_included(
+                row["job"].domain,
+                row["job"].title,
+                domains,
+            )
             for row in rows
         )
         label_ge_1_outside = sum(
-            row["label"] >= 1 and row["job"].is_tech and row["job"].domain not in domains
+            row["label"] >= 1
+            and row["job"].is_tech
+            and not is_target_domain_included(
+                row["job"].domain,
+                row["job"].title,
+                domains,
+            )
             for row in rows
         )
         other_title_rows = db.scalars(
@@ -868,7 +887,7 @@ def run_evaluation() -> None:
             .where(
                 Job.is_tech.is_(True),
                 Job.domain == "other",
-                Job.domain.not_in(domains),
+                ~target_domain_clause(),
             )
             .order_by(Job.id)
         ).all()

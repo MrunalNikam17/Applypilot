@@ -558,3 +558,32 @@
 ### Step 10 - Report and validation (complete)
 - Updated `docs/eval_results.md` with diagnostics, limitations, and frozen-set instructions.
 - Ruff and mypy pass; pytest passes (214 tests). Frozen-only mode currently reports 0/40 labeled and intentionally produces no metrics yet.
+
+## Phase 3.6 - Scoring and evaluation cleanup
+### Step 1 - Calibrated skill-match output (complete)
+- Default ranking percentage now uses fixed 0.85 required-skill coverage / 0.15 semantic-fit weights, excluding nice-to-have, level, and location values.
+- Added a stored monotone calibration map and `MATCH_SCORE_MODE=legacy` for reproducing the old five-component score.
+- API now returns eligibility separately and exposes matched nice-to-have skills only as `bonus_skills_matched`.
+- Validation: Ruff, mypy, and pytest pass (216 tests).
+
+### Step 2 - Safe `other` domain exception (complete)
+- Target filtering now retains SWE/SDE/software-engineering titles in `other`, but still rejects explicit security, DevOps, mobile, and hardware-like titles.
+- Applied the same SQL predicate to matching, label-candidate selection, and data-quality/evaluation counts.
+- Added SQL and pure-function coverage for the inclusion and exclusion cases.
+
+### Step 3 - Explanation provenance (complete)
+- Added the nullable provenance field and migration, source-aware lazy generation, and a seeded template-only regeneration script for 100 labeled TECH matches. Migration `0013_explanation_source` is applied.
+- Regenerated 100 explanations locally from saved components: template provenance=100, validator rejections=0, ungrounded skills=0. No external LLM calls were made; five prior blank explanations were rejected for having zero sentences.
+- Label rows remain 100 and frozen-set rows remain 40/40 unlabeled.
+- Ruff, mypy, and pytest pass (217 tests).
+
+### Step 4 - Fixed-score and semantic-fit experiment (complete)
+- Evaluated the fixed `0.85 * required_skill_coverage + 0.15 * semantic_fit` score with deterministic 5-fold stratified OOF accounting (seed 42; no fitting): AUC=0.608 and Spearman=0.099.
+- Compared max-over-project vectors, whole-profile cosine, and title-only cosine on the same 100 labels. AUCs were 0.581 [0.462, 0.706], 0.536 [0.412, 0.647], and 0.601 [0.469, 0.717], respectively; every 95% CI includes chance (0.5). Semantic weight remains 0.15.
+- Bootstrap Spearman CIs also include zero for all three variants. No label or frozen-set values were changed.
+
+### Step 5 - Report and stop (complete)
+- Updated `docs/eval_results.md` with the fixed-weight and semantic tables, post-exception domain counts, explanation provenance/rejection results, five prior blank-explanation rejection examples, and current limitations.
+- Updated the domain audit: 18/29 label-2 and 44/71 label>=1 jobs are retained; 759/3,297 TECH jobs are excluded.
+- Existing training labels remain 100; frozen holdout remains 40 rows with 0 labeled. Stopped at Phase 3.6 as requested; Phase 4 was not started.
+- Final validation: Ruff passed, mypy passed (60 files), and pytest passed (217 tests).

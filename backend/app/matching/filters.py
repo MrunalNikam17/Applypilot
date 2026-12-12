@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from sqlalchemy import and_, case, or_, true
@@ -24,6 +25,14 @@ _INDIA_LOCATION_TERMS = (
     "gurugram",
     "noida",
     "chennai",
+)
+_SWE_TITLE_PATTERN = re.compile(
+    r"\b(?:software engineer|software developer|software development engineer|swe|sde)\b",
+    re.IGNORECASE,
+)
+_EXCLUDED_SWE_TITLE_PATTERN = re.compile(
+    r"\b(?:security|devops|mobile|hardware|firmware|chip|silicon|embedded)\b",
+    re.IGNORECASE,
 )
 
 
@@ -49,6 +58,66 @@ def target_domains(settings: Settings | None = None) -> tuple[str, ...]:
         domain.strip().casefold()
         for domain in config.retrieval_target_domains.split(",")
         if domain.strip()
+    )
+
+
+def is_swe_titled_other_job(title: str) -> bool:
+    """Keep SWE titles misclassified as `other`, except explicit excluded specialties."""
+    return bool(_SWE_TITLE_PATTERN.search(title)) and not bool(
+        _EXCLUDED_SWE_TITLE_PATTERN.search(title)
+    )
+
+
+def is_target_domain_included(
+    domain: str,
+    title: str,
+    domains: tuple[str, ...],
+) -> bool:
+    """Return whether a title/domain pair passes the allowlist and SWE exception."""
+    if not domains:
+        return True
+    if domain.casefold() in domains:
+        return True
+    return domain.casefold() == "other" and is_swe_titled_other_job(title)
+
+
+def target_domain_clause(settings: Settings | None = None) -> ColumnElement[bool]:
+    """Build the domain allowlist with a safe SWE-title exception for `other`."""
+    domains = target_domains(settings)
+    if not domains:
+        return true()
+    swe_titles = or_(
+        Job.title.ilike("%software engineer%"),
+        Job.title.ilike("%software developer%"),
+        Job.title.ilike("%software development engineer%"),
+        Job.title.ilike("SWE"),
+        Job.title.ilike("SWE %"),
+        Job.title.ilike("% SWE %"),
+        Job.title.ilike("% SWE"),
+        Job.title.ilike("SDE"),
+        Job.title.ilike("SDE %"),
+        Job.title.ilike("% SDE %"),
+        Job.title.ilike("% SDE"),
+    )
+    excluded_title = or_(
+        *(
+            Job.title.ilike(f"%{term}%")
+            for term in (
+                "security",
+                "devops",
+                "dev ops",
+                "mobile",
+                "hardware",
+                "firmware",
+                "chip",
+                "silicon",
+                "embedded",
+            )
+        )
+    )
+    return or_(
+        Job.domain.in_(domains),
+        and_(Job.domain == "other", swe_titles, ~excluded_title),
     )
 
 
@@ -101,9 +170,7 @@ def build_hard_filters(
 
     if config.retrieval_tech_only:
         conditions.append(Job.is_tech.is_(True))
-    domains = target_domains(config)
-    if domains:
-        conditions.append(Job.domain.in_(domains))
+    conditions.append(target_domain_clause(config))
     normalized_location = normalize_location_bucket(selected_location)
     if normalized_location != "all":
         conditions.append(_location_bucket_expression() == normalized_location)

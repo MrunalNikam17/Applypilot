@@ -51,6 +51,8 @@ class MatchSummary(BaseModel):
     company: str
     location: str | None
     score: float
+    eligibility: dict[str, float | None]
+    bonus_skills_matched: list[str]
     computed_at: datetime
 
 
@@ -82,7 +84,10 @@ class MatchBreakdownResponse(BaseModel):
     profile_hash: str
     computed_at: datetime
     components: dict[str, Any]
+    eligibility: dict[str, float | None]
+    bonus_skills_matched: list[str]
     explanation: str
+    explanation_source: str | None
     improvement_suggestions: list[dict[str, Any]]
 
 
@@ -115,6 +120,44 @@ def _settings_with_filters(
     if filters.exclude_senior is not None:
         updates["retrieval_exclude_senior"] = filters.exclude_senior
     return settings.model_copy(update=updates)
+
+
+def _eligibility(components: dict[str, Any]) -> dict[str, float | None]:
+    return {
+        name: round(float(value), 4) if value is not None else None
+        for name in ("level_fit", "location_fit")
+        if (value := components.get(name)) is None or isinstance(value, (int, float))
+    }
+
+
+def _bonus_skills(components: dict[str, Any]) -> list[str]:
+    matched = components.get("matched_skills", [])
+    if not isinstance(matched, list):
+        return []
+    return sorted(
+        {
+            entry["canonical"]
+            for entry in matched
+            if isinstance(entry, dict)
+            and entry.get("required") is False
+            and isinstance(entry.get("canonical"), str)
+        }
+    )
+
+
+def _public_score_components(components: dict[str, Any]) -> dict[str, Any]:
+    public = dict(components)
+    public.pop("nice_to_have_coverage", None)
+    public.pop("level_fit", None)
+    public.pop("location_fit", None)
+    for key in ("matched_skills", "missing_skills", "partial_matches"):
+        entries = public.get(key)
+        if isinstance(entries, list):
+            public[key] = [
+                entry for entry in entries
+                if isinstance(entry, dict) and entry.get("required") is True
+            ]
+    return public
 
 
 @router.post("/matches/compute", response_model=MatchComputeResponse)
@@ -252,6 +295,8 @@ def get_jobs(
             company=job.company,
             location=job.location,
             score=match.score,
+            eligibility=_eligibility(match.components_json),
+            bonus_skills_matched=_bonus_skills(match.components_json),
             computed_at=match.computed_at,
         )
         for match, job in rows
@@ -304,7 +349,10 @@ async def get_job_match(
         weights_version=match.weights_version,
         profile_hash=match.profile_hash,
         computed_at=match.computed_at,
-        components=match.components_json,
+        components=_public_score_components(match.components_json),
+        eligibility=_eligibility(match.components_json),
+        bonus_skills_matched=_bonus_skills(match.components_json),
         explanation=explanation,
+        explanation_source=match.explanation_source,
         improvement_suggestions=suggestions,
     )

@@ -14,7 +14,10 @@ if str(REPO_ROOT / "backend") not in sys.path:
 
 from app.db.models import IngestionRun, Job, JobSkill, Label, Profile  # noqa: E402
 from app.db.session import get_session_factory  # noqa: E402
-from app.matching.filters import classify_job_location, target_domains  # noqa: E402
+from app.matching.filters import (  # noqa: E402
+    classify_job_location,
+    target_domain_clause,
+)
 from app.profile.routes import DEFAULT_PROFILE_USER_ID  # noqa: E402
 
 
@@ -23,23 +26,20 @@ def build_quality_report(db: Session) -> dict[str, object]:
     total_jobs = db.scalar(select(func.count(Job.id))) or 0
     tech_jobs = db.scalar(select(func.count(Job.id)).where(Job.is_tech.is_(True))) or 0
     non_tech_jobs = total_jobs - tech_jobs
-    domains = target_domains()
     target_tech_jobs = (
         db.scalar(
             select(func.count(Job.id)).where(
                 Job.is_tech.is_(True),
-                Job.domain.in_(domains),
+                target_domain_clause(),
             )
         )
-        if domains
-        else tech_jobs
     ) or 0
 
     profile = db.scalar(
         select(Profile).where(Profile.user_id == DEFAULT_PROFILE_USER_ID)
     )
     labeled_outside_target_domains = 0
-    if profile is not None and domains:
+    if profile is not None:
         labeled_outside_target_domains = (
             db.scalar(
                 select(func.count(Label.id))
@@ -47,7 +47,7 @@ def build_quality_report(db: Session) -> dict[str, object]:
                 .where(
                     Label.profile_id == profile.id,
                     Job.is_tech.is_(True),
-                    ~Job.domain.in_(domains),
+                    ~target_domain_clause(),
                 )
             )
             or 0

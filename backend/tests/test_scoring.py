@@ -12,6 +12,7 @@ from app.db.models import Job, Match, Profile, SkillsTaxonomy
 from app.matching.scoring import (
     MatchComputation,
     ProfileSkillEvidence,
+    calculate_match_score,
     calculate_weighted_score,
     clip_idf_weight,
     compute_level_fit,
@@ -67,9 +68,40 @@ def test_score_is_deterministic_for_identical_components_and_settings() -> None:
     assert calculate_weighted_score(components) == calculate_weighted_score(components)
 
 
+def test_display_match_score_excludes_nice_to_have_and_eligibility() -> None:
+    components = {
+        "required_skill_coverage": 0.2,
+        "nice_to_have_coverage": 1.0,
+        "semantic_fit": 0.8,
+        "level_fit": 1.0,
+        "location_fit": 1.0,
+    }
+
+    score = calculate_match_score(components)
+
+    assert score == pytest.approx(58.1818)
+
+
+def test_legacy_score_mode_preserves_full_component_scoring() -> None:
+    components = {
+        "required_skill_coverage": 0.2,
+        "nice_to_have_coverage": 1.0,
+        "semantic_fit": 0.8,
+        "level_fit": 1.0,
+        "location_fit": 1.0,
+    }
+
+    assert calculate_match_score(
+        components,
+        _settings(match_score_mode="legacy"),
+    ) == calculate_weighted_score(components)
+
+
 def test_effective_weights_version_changes_when_weights_change() -> None:
-    baseline = effective_weights_version(_settings())
-    changed = effective_weights_version(_settings(match_required_skill_weight=0.4))
+    baseline = effective_weights_version(_settings(match_score_mode="legacy"))
+    changed = effective_weights_version(
+        _settings(match_score_mode="legacy", match_required_skill_weight=0.4)
+    )
 
     assert changed != baseline
 
