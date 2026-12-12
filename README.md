@@ -83,6 +83,10 @@ An explainable, Naukri-style AI job portal built on a **compute-first, explain-s
    ```powershell
    python scripts/data_quality_report.py
    ```
+   Match retrieval defaults to the `ai_ml,data,backend,fullstack` domains. Override
+   `RETRIEVAL_TARGET_DOMAINS` with a comma-separated allowlist to include other domains,
+   or set it empty to disable the domain filter. Location buckets are India, remote,
+   and outside-India onsite; the legacy `global` value remains accepted as an alias.
 
 8. **Run tests, linter, and type-checker**
    ```powershell

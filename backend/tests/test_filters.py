@@ -15,6 +15,7 @@ def _settings(**overrides: object) -> Settings:
     defaults: dict[str, object] = {
         "retrieval_tech_only": True,
         "retrieval_location_bucket": "all",
+        "retrieval_target_domains": "ai_ml,data,backend,fullstack",
         "retrieval_max_min_exp_years": 2.0,
         "retrieval_include_unknown_experience": True,
         "retrieval_exclude_staff": True,
@@ -32,6 +33,7 @@ def _job(
     remote_type: str = "onsite",
     seniority: str = "mid",
     min_exp: float | None = 2.0,
+    domain: str = "backend",
 ) -> Job:
     return Job(
         source="test",
@@ -44,7 +46,7 @@ def _job(
         remote_type=remote_type,
         role_type="sde" if is_tech else "other",
         seniority=seniority,
-        domain="other",
+        domain=domain,
         min_exp=min_exp,
         url=f"https://example.test/{external_id}",
         dedupe_hash=external_id,
@@ -78,7 +80,7 @@ def test_default_filters_apply_tech_experience_and_seniority_gates() -> None:
     assert found == {"within", "unknown", "senior-override"}
 
 
-def test_location_buckets_distinguish_india_remote_and_global() -> None:
+def test_location_buckets_distinguish_india_remote_and_outside_india_onsite() -> None:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     with Session(engine) as db:
@@ -87,7 +89,12 @@ def test_location_buckets_distinguish_india_remote_and_global() -> None:
                 _job("india", location="Bengaluru, India", remote_type="onsite"),
                 _job("india-remote", location="Remote, India", remote_type="remote"),
                 _job("remote", location="United States", remote_type="remote"),
-                _job("global", location="United States", remote_type="onsite"),
+                _job(
+                    "outside-onsite",
+                    location="United States",
+                    remote_type="onsite",
+                    domain="backend",
+                ),
             ]
         )
         db.commit()
@@ -108,6 +115,15 @@ def test_location_buckets_distinguish_india_remote_and_global() -> None:
         global_only = set(
             db.scalars(
                 select(Job.external_id).where(
+                    *build_hard_filters(
+                        _settings(), location_bucket="outside_india_onsite"
+                    )
+                )
+            ).all()
+        )
+        legacy_global = set(
+            db.scalars(
+                select(Job.external_id).where(
                     *build_hard_filters(_settings(), location_bucket="global")
                 )
             ).all()
@@ -115,7 +131,47 @@ def test_location_buckets_distinguish_india_remote_and_global() -> None:
 
     assert india == {"india", "india-remote"}
     assert remote == {"remote"}
-    assert global_only == {"global"}
+    assert global_only == {"outside-onsite"}
+    assert legacy_global == global_only
+
+
+def test_target_domain_filter_can_be_configured_or_disabled() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        db.add_all(
+            [
+                _job("backend", domain="backend"),
+                _job("security", domain="security"),
+                _job("devops", domain="devops"),
+                _job("mobile", domain="mobile"),
+                _job("hardware", domain="hardware"),
+            ]
+        )
+        db.commit()
+        default_domains = set(
+            db.scalars(select(Job.external_id).where(*build_hard_filters(_settings()))).all()
+        )
+        enabled_security = set(
+            db.scalars(
+                select(Job.external_id).where(
+                    *build_hard_filters(
+                        _settings(retrieval_target_domains="backend,security")
+                    )
+                )
+            ).all()
+        )
+        all_domains = set(
+            db.scalars(
+                select(Job.external_id).where(
+                    *build_hard_filters(_settings(retrieval_target_domains=""))
+                )
+            ).all()
+        )
+
+    assert default_domains == {"backend"}
+    assert enabled_security == {"backend", "security"}
+    assert all_domains == {"backend", "security", "devops", "mobile", "hardware"}
 
 
 def test_filter_settings_can_disable_default_restrictions() -> None:

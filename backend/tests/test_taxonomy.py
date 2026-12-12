@@ -223,6 +223,8 @@ def test_non_technical_jobs_use_other_role_type(title: str, expected: str) -> No
     [
         ("DevOps Engineer", "devops"),
         ("Security Engineer", "security"),
+        ("AI Hardware Engineer", "hardware"),
+        ("FPGA Engineer", "hardware"),
         ("iOS Engineer", "mobile"),
         ("Frontend Engineer", "frontend"),
         ("Full Stack Engineer", "fullstack"),

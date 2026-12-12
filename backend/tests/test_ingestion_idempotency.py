@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.base import Base
-from app.db.models import IngestionRun, Job, JobSkill
+from app.db.models import IngestionRun, Job, JobSkill, Label, Profile
 from app.extraction.jd_extractor import (
     HybridExtractionResult,
     HybridJDExtractor,
@@ -32,6 +32,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
+from app.profile.routes import DEFAULT_PROFILE_USER_ID  # noqa: E402
 from data_quality_report import build_quality_report  # noqa: E402
 
 
@@ -226,6 +227,14 @@ async def test_ingestion_is_idempotent_on_repeated_runs() -> None:
         assert (rule_count or 0) > 0
         assert (llm_count or 0) > 0
 
+        profile = Profile(user_id=DEFAULT_PROFILE_USER_ID, raw_resume_text="", parsed_json={})
+        db.add(profile)
+        db.flush()
+        labeled_job = db.scalars(select(Job).order_by(Job.id)).first()
+        assert labeled_job is not None
+        labeled_job.domain = "hardware"
+        db.add(Label(profile_id=profile.id, job_id=labeled_job.id, relevance=1))
+
         report = build_quality_report(db)
         assert report["total_jobs"] == 2
         assert report["pct_with_skills"] == 100.0
@@ -236,6 +245,8 @@ async def test_ingestion_is_idempotent_on_repeated_runs() -> None:
         assert report["tech_india_jobs"] == 1
         assert report["tech_remote_jobs"] == 0
         assert report["tech_global_only_jobs"] == 1
+        assert report["target_domain_removed_tech_jobs"] == 1
+        assert report["labeled_tech_jobs_outside_target_domains"] == 1
         assert report["tech_seniority_distribution"] == {"intern": 1, "senior": 1}
         assert report["total_skipped_limit_logged"] == 4
         assert report["total_skipped_duplicate_logged"] == 0

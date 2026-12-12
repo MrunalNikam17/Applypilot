@@ -460,6 +460,20 @@ def infer_domain(title: str, description: str = "") -> str:
     if any(
         kw in t
         for kw in (
+            "hardware",
+            "firmware",
+            "silicon",
+            "fpga",
+            "asic",
+            "semiconductor",
+            "signal integrity",
+            "board design",
+        )
+    ):
+        return "hardware"
+    if any(
+        kw in t
+        for kw in (
             "machine learning",
             "ml ",
             " ml",

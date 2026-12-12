@@ -1,0 +1,28 @@
+{
+  "component_weights": {
+    "level_fit": 0.27340278305927107,
+    "location_fit": 0.3345639493312372,
+    "nice_to_have_coverage": 0.05154064976376075,
+    "required_skill_coverage": 0.2803757384799506,
+    "semantic_fit": 0.060116879365780376
+  },
+  "created_at": "2026-12-12T13:40:36.700886+00:00",
+  "cross_validated_auc": 0.6503809523809523,
+  "default_component_weights": {
+    "level_fit": 0.1,
+    "location_fit": 0.05,
+    "nice_to_have_coverage": 0.25,
+    "required_skill_coverage": 0.45,
+    "semantic_fit": 0.15
+  },
+  "label_count": 100,
+  "logistic_coefficients": {
+    "level_fit": 0.8454587133112573,
+    "location_fit": 1.0345908075873507,
+    "nice_to_have_coverage": 0.15938203314868443,
+    "required_skill_coverage": 0.8670215732499085,
+    "semantic_fit": 0.1859027874850202
+  },
+  "positive_label_definition": "relevance >= 1",
+  "version": "fit-v2"
+}

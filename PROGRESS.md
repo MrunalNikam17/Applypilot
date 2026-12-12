@@ -454,3 +454,69 @@
 - Top 15 titles and scores: Asana Software Engineer Intern (89.3963, 89.0186, 88.8906); OpenAI Frontend Software Engineer, ChatGPT Space (86.0375) and Codex App (85.1100); ElevenLabs Full-Stack Engineer (70.3658); Anthropic Hardware Systems Engineer, Signal Integrity (65.2407); OpenAI Frontend Software Engineer, Dots (65.2350); Rubrik Software Engineer - Data Protection (64.5733); Affirm Software Engineer Intern (64.4807); Stripe Software Engineer, Money Movement (64.4042); Mercury Software Engineer - Product (64.3744); Zoox AI Engineering Intern, Operational Safety (64.1958); OpenAI Full Stack Software Engineer, Dots for Companies (63.2872) and Agent Enablement (62.7587).
 - Bottom five, lowest first: Ramp Software Engineer, Production Engineering (9.1574); OpenAI Research Scientist (9.2545); Stripe Specialist Solutions Architect, Data (10.2252); SambaNova Senior AI Performance Engineer (10.4100); Anthropic Research Scientist, Life Sciences (10.5446).
 - Review flags: 13 of the top 15 are Global-only, reflecting the configured location weight of 0.05; all five 80+ scores are skill-coverage-backed, but 46 jobs have no extracted required skills and can still rank moderately after null-component renormalization. The Anthropic Signal Integrity posting ranked 65.2407 because the extractor interpreted “BERT” (bit-error-rate tester equipment) as the NLP skill BERT; the job also requires Machine Learning, which is missing. This is an upstream skill-extraction ambiguity, not a score-calculation error. PostgreSQL still has 0 relevance labels, so fitted weights were not trained.
+
+## Cleanup before Phase 3 (complete)
+- Renamed the non-India, non-remote bucket to `outside_india_onsite`; legacy `global` values and filters normalize to the new bucket, and `remote_type` remains separate.
+- Updated the label CLI to count persisted labels toward its target and show experience/seniority without exposing the computed score. Added default target-domain filtering and reporting without changing existing labels.
+- Live label count: 100 (class 0=29, 1=42, 2=29), with no duplicate job labels. Phase 3 may proceed after cleanup validation.
+- Validation: Ruff passed, mypy passed for 54 source files, and pytest passed (186 tests).
+
+## Phase 3 - Evaluation harness
+### Step 0 - Label audit (complete)
+- PostgreSQL labels: total=100; class 0=29, class 1=42, class 2=29.
+- Location buckets: India=14, remote=28, outside_india_onsite=58 (`remote_type` remains a separate attribute).
+- Duplicate labels per job: 0. All minimums are met, so evaluation proceeds.
+- Target-domain filter retains 1,720 of 3,297 TECH jobs and removes 1,577. Existing labeled TECH sample outside the target domains: 53. These rows and their scores were not recomputed; evaluation uses the existing labeled matches as requested.
+- Explicit hardware/firmware/silicon/FPGA/ASIC job titles are classified into the excluded `hardware` domain before AI/ML title matches.
+- Stratified sample limitation noted: score/domain/location selection is not representative of the full job population.
+- Validation after cleanup and audit: Ruff passed, mypy passed, pytest passed (186 tests).
+
+### Step 1 - Evaluation split (complete)
+- Evaluation protocol: deterministic 5-fold stratified cross-validation with seed 42. Every learned-weight score will be produced from a model fitted only on its other four folds; default and fixed retrieval ablations are not tuned on labels.
+- Added deterministic stratified index folds and metric primitives with paired bootstrap support. Added 11 hand-calculated/reproducibility/guard tests.
+- Validation: Ruff passed, mypy passed for 55 source files, and pytest passed (197 tests).
+
+### Step 2 - Ranking metrics (complete)
+- Evaluated all 100 already-labeled saved matches without recomputation. Added nDCG@10, Precision@5 (positive means relevance >= 1), Spearman, five-band calibration, and 1,000 paired-bootstrap 95% confidence intervals.
+- Stored full tables in `docs/eval_results.md`. Explanation validation on the 100 saved explanations rejected all 100; zero explanations mentioned a skill absent from `components_json`.
+- Results are sample-conditional: this score-aware stratified sample overrepresents the selection strata and is not a population estimate.
+- Validation: Ruff passed, mypy passed, pytest passed (197 tests).
+
+### Step 3 - Ablations and learned weights (complete)
+- Same 100 labels: BM25, dense cosine, RRF, top-20 RRF cross-encoder rerank, existing default component scores, and out-of-fold learned component scores.
+- Ran `scripts/fit_weights.py`: cross-validated AUC=0.6504; output weights saved locally to `data/fit_weights_v2.json`. Learned weights: required=0.2804, nice-to-have=0.0515, semantic=0.0601, level=0.2734, location=0.3346 (default: 0.45/0.25/0.15/0.10/0.05).
+- All paired nDCG delta intervals are shown in the report. Deltas for BM25, dense, RRF, and reranking include zero; learned-vs-default excludes zero for this sample.
+- Validation: Ruff passed, mypy passed, pytest passed (197 tests).
+
+### Step 4 - Blind relabel check (complete; user run pending)
+- Added `scripts/relabel_check.py`, defaulting to 20 random previously labeled jobs (allowed range 15–20). The original relevance value is never selected or shown during prompting.
+- Second-pass responses are stored in the separate `label_rechecks` table via migration `0011_label_rechecks`; the migration is applied locally. The script prints percent agreement and Cohen's kappa after labels are entered.
+- Hand-calculation tests cover agreement, kappa, and invalid input. No second-pass labels have been collected yet; run the script tomorrow.
+- Validation: Ruff passed, mypy passed for 57 source files, pytest passed (200 tests).
+
+### Step 5 - Skill-extraction annotation (complete; hand-labeling pending)
+- Added `scripts/label_extraction.py` for resumable hand annotation of 50 seeded-random TECH jobs, with required and nice-to-have fields stored separately.
+- `--report` compares rule-only, LLM-only, and their union using `JobSkill.source`; each field reports micro precision, recall, and F1. Local labels are written to an ignored file under `data/eval_sets/`.
+- Metric tests cover a hand-computed example and zero-division behavior. The 50-job annotation has not yet been completed, so field scores remain pending.
+- Validation: Ruff passed, mypy passed for 58 source files, pytest passed (202 tests).
+
+### Step 6 - Explanation faithfulness (complete)
+- Revalidated 100 saved explanations. Validator rejection rate=100%; all 100 were rejected for sentence-count shape, and none mentioned an ungrounded skill outside `components_json`.
+- This evaluates stored explanations only; it does not call an LLM or modify saved explanations.
+- Validation: Ruff passed, mypy passed, pytest passed (202 tests).
+
+### Step 7 - Latency (complete)
+- 100 repeated profile searches: p50=122.20 ms, p95=171.20 ms.
+- 100 single-job match-compute queries (DB read + deterministic score calculation): p50=2.6194 ms, p95=3.5545 ms. This isolates the per-job path rather than a full 1,126-job batch.
+- Cross-encoder batch inference for 20 RRF candidates: 12,998.45 ms total (warm model; model load excluded).
+- Results are included in `docs/eval_results.md`. Ruff, mypy, and pytest pass (202 tests).
+
+### Step 8 - CI regression gate (complete)
+- Stored default-score nDCG@10 baseline=0.464 with absolute tolerance=0.030 in `data/eval_baseline.json`.
+- Added `scripts/check_eval_baseline.py` and a GitHub Actions workflow. CI fails when the default-score row in the refreshed evaluation report falls below baseline minus tolerance.
+- The gate passes locally against the current report. Ruff passed, mypy passed, and pytest passed (204 tests).
+
+### Step 9 - Evaluation tests (complete; stop here)
+- Added 18 evaluation tests: hand-computed nDCG, Precision@5, Spearman, calibration and extraction metrics; split reproducibility; bootstrap reproducibility; agreement/kappa; and baseline-gate thresholds/validation. Added hardware-domain classification regression tests.
+- Final validation: Ruff passed, mypy passed, pytest passed (206 tests), and the nDCG CI gate passed.
+- Phase 3 implementation stops here; no Phase 4 work started. User actions still pending: complete the 20 blind relabels and the 50-job extraction annotation to replace the explicitly marked pending results in `docs/eval_results.md`.

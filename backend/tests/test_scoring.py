@@ -285,7 +285,7 @@ def test_internship_is_a_soft_positive_signal_for_intern_roles() -> None:
     assert intern > non_intern
 
 
-def test_location_fit_prefers_india_then_remote_then_global() -> None:
+def test_location_fit_prefers_india_then_remote_then_outside_india_onsite() -> None:
     india = compute_location_fit(_job(min_exp=None, seniority="mid"))
     remote = compute_location_fit(
         _job(min_exp=None, seniority="mid", location="United States", remote_type="remote")

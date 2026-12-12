@@ -12,8 +12,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT / "backend") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "backend"))
 
-from app.db.models import IngestionRun, Job, JobSkill  # noqa: E402
+from app.db.models import IngestionRun, Job, JobSkill, Label, Profile  # noqa: E402
 from app.db.session import get_session_factory  # noqa: E402
+from app.matching.filters import classify_job_location, target_domains  # noqa: E402
+from app.profile.routes import DEFAULT_PROFILE_USER_ID  # noqa: E402
 
 
 def build_quality_report(db: Session) -> dict[str, object]:
@@ -21,6 +23,35 @@ def build_quality_report(db: Session) -> dict[str, object]:
     total_jobs = db.scalar(select(func.count(Job.id))) or 0
     tech_jobs = db.scalar(select(func.count(Job.id)).where(Job.is_tech.is_(True))) or 0
     non_tech_jobs = total_jobs - tech_jobs
+    domains = target_domains()
+    target_tech_jobs = (
+        db.scalar(
+            select(func.count(Job.id)).where(
+                Job.is_tech.is_(True),
+                Job.domain.in_(domains),
+            )
+        )
+        if domains
+        else tech_jobs
+    ) or 0
+
+    profile = db.scalar(
+        select(Profile).where(Profile.user_id == DEFAULT_PROFILE_USER_ID)
+    )
+    labeled_outside_target_domains = 0
+    if profile is not None and domains:
+        labeled_outside_target_domains = (
+            db.scalar(
+                select(func.count(Label.id))
+                .join(Job, Job.id == Label.job_id)
+                .where(
+                    Label.profile_id == profile.id,
+                    Job.is_tech.is_(True),
+                    ~Job.domain.in_(domains),
+                )
+            )
+            or 0
+        )
 
     jobs_per_source = dict(
         db.execute(
@@ -114,6 +145,21 @@ def build_quality_report(db: Session) -> dict[str, object]:
         )
         or 0
     )
+    remote_type_dist = dict(
+        db.execute(
+            select(Job.remote_type, func.count(Job.id))
+            .group_by(Job.remote_type)
+            .order_by(Job.remote_type)
+        ).all()
+    )
+    tech_location_bucket_dist: dict[str, int] = {}
+    for location, remote_type, count in db.execute(
+        select(Job.location, Job.remote_type, func.count(Job.id))
+        .where(Job.is_tech.is_(True))
+        .group_by(Job.location, Job.remote_type)
+    ).all():
+        bucket = classify_job_location(location, remote_type)
+        tech_location_bucket_dist[bucket] = tech_location_bucket_dist.get(bucket, 0) + count
     tech_seniority_dist = dict(
         db.execute(
             select(Job.seniority, func.count(Job.id))
@@ -174,7 +220,13 @@ def build_quality_report(db: Session) -> dict[str, object]:
         "remote_jobs": remote_jobs,
         "tech_india_jobs": tech_india_jobs,
         "tech_remote_jobs": tech_remote_jobs,
+        "tech_outside_india_onsite_jobs": tech_global_only_jobs,
         "tech_global_only_jobs": tech_global_only_jobs,
+        "target_domain_tech_jobs": target_tech_jobs,
+        "target_domain_removed_tech_jobs": tech_jobs - target_tech_jobs,
+        "labeled_tech_jobs_outside_target_domains": labeled_outside_target_domains,
+        "remote_type_distribution": remote_type_dist,
+        "tech_location_bucket_distribution": tech_location_bucket_dist,
         "top_skills": [(str(s), int(c)) for s, c in top_skills],
         "duplicate_rate_pct": duplicate_rate,
         "total_fetched_logged": fetched_sum,
@@ -210,8 +262,17 @@ def main() -> None:
         "TECH-only geography       : "
         f"India={report['tech_india_jobs']}, "
         f"Remote outside India={report['tech_remote_jobs']}, "
-        f"Global-only={report['tech_global_only_jobs']}"
+        f"Outside India onsite={report['tech_outside_india_onsite_jobs']}"
     )
+    print(
+        "Target-domain filter      : "
+        f"kept={report['target_domain_tech_jobs']}, "
+        f"removed TECH={report['target_domain_removed_tech_jobs']}, "
+        f"labeled TECH outside={report['labeled_tech_jobs_outside_target_domains']}"
+    )
+    print("remote_type distribution:")
+    for remote_type, count in report["remote_type_distribution"].items():  # type: ignore[union-attr]
+        print(f"  - {remote_type:12s}: {count}")
     print(
         f"Logged duplicate rate     : {report['duplicate_rate_pct']:.2f}% "
         f"({report['total_duplicates_logged']}/{report['total_fetched_logged']} fetched)"

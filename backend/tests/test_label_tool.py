@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from scripts.label_tool import (
     LabelCandidate,
+    _prompt,
     save_label,
     save_skip,
     stratified_label_sample,
@@ -26,7 +27,15 @@ def _candidates(count: int) -> list[LabelCandidate]:
             company=f"Company {index % 4}",
             location="India",
             domain=f"domain-{index % 3}",
-            location_bucket=("india", "remote", "global")[index % 3],
+            location_bucket=(
+                "india",
+                "remote",
+                "outside_india_onsite",
+            )[index % 3],
+            remote_type="onsite",
+            min_exp=None,
+            max_exp=None,
+            seniority="unknown",
             required_skills=("Python",),
         )
         for index in range(count)
@@ -51,6 +60,18 @@ def test_stratified_sample_handles_small_or_empty_candidate_sets() -> None:
     assert stratified_label_sample(_candidates(2), 10) == _candidates(2)
     with pytest.raises(ValueError, match="nonnegative"):
         stratified_label_sample(_candidates(2), -1)
+
+
+def test_label_prompt_shows_saved_count_and_experience_without_score(capsys) -> None:
+    candidate = _candidates(1)[0]
+    _prompt(candidate, 8, 10)
+    output = capsys.readouterr().out
+
+    assert "Labeled: 8 / 10" in output
+    assert "min_exp=Unknown, max_exp=Unknown" in output
+    assert "seniority=unknown" in output
+    assert "remote_type: onsite" in output
+    assert str(candidate.score) not in output
 
 
 def test_labels_skips_and_undo_persist_without_repeating_jobs() -> None:

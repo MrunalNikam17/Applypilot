@@ -35,7 +35,9 @@ class JobListFilters(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    location_bucket: Literal["all", "india", "remote", "global"] | None = None
+    location_bucket: Literal[
+        "all", "india", "remote", "outside_india_onsite", "global"
+    ] | None = None
     max_min_exp_years: float | None = Field(default=None, ge=0.0, le=30.0)
     include_unknown_experience: bool | None = None
     tech_only: bool | None = None

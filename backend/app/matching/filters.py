@@ -10,7 +10,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from app.core.config import Settings, get_settings
 from app.db.models import Job
 
-LocationBucket = Literal["all", "india", "remote", "global"]
+LocationBucket = Literal["all", "india", "remote", "outside_india_onsite", "global"]
 
 _INDIA_LOCATION_TERMS = (
     "india",
@@ -34,7 +34,22 @@ def classify_job_location(location: str | None, remote_type: str) -> str:
         return "india"
     if remote_type == "remote":
         return "remote"
-    return "global"
+    return "outside_india_onsite"
+
+
+def normalize_location_bucket(bucket: str) -> str:
+    """Map the legacy persisted/configuration bucket to its current name."""
+    return "outside_india_onsite" if bucket == "global" else bucket
+
+
+def target_domains(settings: Settings | None = None) -> tuple[str, ...]:
+    """Parse configured domain allowlist; an empty value disables the domain filter."""
+    config = settings or get_settings()
+    return tuple(
+        domain.strip().casefold()
+        for domain in config.retrieval_target_domains.split(",")
+        if domain.strip()
+    )
 
 
 def _india_location_clause() -> ColumnElement[bool]:
@@ -45,7 +60,7 @@ def _location_bucket_expression() -> ColumnElement[str]:
     return case(
         (_india_location_clause(), "india"),
         (Job.remote_type == "remote", "remote"),
-        else_="global",
+        else_="outside_india_onsite",
     )
 
 
@@ -86,8 +101,12 @@ def build_hard_filters(
 
     if config.retrieval_tech_only:
         conditions.append(Job.is_tech.is_(True))
-    if selected_location != "all":
-        conditions.append(_location_bucket_expression() == selected_location)
+    domains = target_domains(config)
+    if domains:
+        conditions.append(Job.domain.in_(domains))
+    normalized_location = normalize_location_bucket(selected_location)
+    if normalized_location != "all":
+        conditions.append(_location_bucket_expression() == normalized_location)
     if config.retrieval_exclude_staff:
         conditions.append(Job.seniority != "staff")
     conditions.append(_experience_clause(config))

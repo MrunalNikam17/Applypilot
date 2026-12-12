@@ -216,7 +216,7 @@ def compute_location_fit(job: Job, settings: Settings | None = None) -> float:
     weights = {
         "india": config.match_location_india_weight,
         "remote": config.match_location_remote_weight,
-        "global": config.match_location_global_weight,
+        "outside_india_onsite": config.match_location_global_weight,
     }
     bucket = classify_job_location(job.location, job.remote_type)
     return weights[bucket]

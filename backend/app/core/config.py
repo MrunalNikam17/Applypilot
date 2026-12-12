@@ -29,7 +29,10 @@ class Settings(BaseSettings):
 
     # Retrieval pre-filters; seniority is only a coarse gate before experience scoring.
     retrieval_tech_only: bool = True
-    retrieval_location_bucket: Literal["all", "india", "remote", "global"] = "all"
+    retrieval_location_bucket: Literal[
+        "all", "india", "remote", "outside_india_onsite", "global"
+    ] = "all"
+    retrieval_target_domains: str = "ai_ml,data,backend,fullstack"
     retrieval_max_min_exp_years: float | None = Field(default=2.0, ge=0.0, le=30.0)
     retrieval_include_unknown_experience: bool = True
     retrieval_exclude_staff: bool = True

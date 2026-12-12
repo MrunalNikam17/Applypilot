@@ -8,7 +8,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -18,6 +18,7 @@ if str(REPO_ROOT / "backend") not in sys.path:
 from app.core.config import get_settings  # noqa: E402
 from app.db.models import Job, JobSkill, Label, LabelSkip, Match, Profile  # noqa: E402
 from app.db.session import get_session_factory  # noqa: E402
+from app.matching.filters import normalize_location_bucket, target_domains  # noqa: E402
 from app.matching.scoring import effective_weights_version, profile_hash_for  # noqa: E402
 from app.profile.routes import DEFAULT_PROFILE_USER_ID  # noqa: E402
 
@@ -31,8 +32,12 @@ class LabelCandidate:
     title: str
     company: str
     location: str | None
+    remote_type: str
     domain: str
     location_bucket: str
+    min_exp: float | None
+    max_exp: float | None
+    seniority: str
     required_skills: tuple[str, ...]
 
 
@@ -148,6 +153,11 @@ def load_label_candidates(db: Session, profile: Profile) -> list[LabelCandidate]
             Match.profile_id == profile.id,
             Match.profile_hash == profile_hash,
             Match.weights_version == weights_version,
+            *(
+                [Job.domain.in_(domains)]
+                if (domains := target_domains(settings))
+                else []
+            ),
         )
         .order_by(Match.score.desc(), Job.id)
     ).all()
@@ -174,42 +184,61 @@ def load_label_candidates(db: Session, profile: Profile) -> list[LabelCandidate]
             title=job.title,
             company=job.company,
             location=job.location,
+            remote_type=job.remote_type,
             domain=job.domain,
-            location_bucket=str(
-                match.components_json.get("location_bucket", "global")
+            location_bucket=normalize_location_bucket(
+                str(match.components_json.get("location_bucket", "global"))
             ),
+            min_exp=job.min_exp,
+            max_exp=job.max_exp,
+            seniority=job.seniority,
             required_skills=tuple(sorted(required_by_job.get(job.id, set()))),
         )
         for match, job in eligible
     ]
 
 
-def _prompt(candidate: LabelCandidate, index: int, total: int) -> None:
+def _prompt(candidate: LabelCandidate, labeled: int, target: int) -> None:
     location = candidate.location or "Unknown"
     skills = ", ".join(candidate.required_skills[:10]) or "No required skills extracted"
-    print(f"\nJob {index}/{total}: {candidate.title}")
+    min_exp = "Unknown" if candidate.min_exp is None else f"{candidate.min_exp:g}"
+    max_exp = "Unknown" if candidate.max_exp is None else f"{candidate.max_exp:g}"
+    print(f"\nLabeled: {labeled} / {target}")
+    print(candidate.title)
     print(f"Company: {candidate.company}")
-    print(f"Location: {location} ({candidate.location_bucket})")
+    print(
+        f"Location: {location} ({candidate.location_bucket}); "
+        f"remote_type: {candidate.remote_type}"
+    )
+    print(
+        f"Experience: min_exp={min_exp}, max_exp={max_exp}; "
+        f"seniority={candidate.seniority}"
+    )
     print(f"Key required skills: {skills}")
     print("0 = not relevant | 1 = somewhat | 2 = strong | s = skip | u = undo | q = quit")
 
 
 def run_label_session(db: Session, profile: Profile, count: int) -> None:
     """Run one resumable interactive labeling session without displaying scores."""
+    labeled_count = int(
+        db.scalar(select(func.count(Label.id)).where(Label.profile_id == profile.id)) or 0
+    )
+    if labeled_count >= count:
+        print(f"Labeled: {labeled_count} / {count}; target already reached.")
+        return
     candidates = load_label_candidates(db, profile)
-    sample = stratified_label_sample(candidates, count)
+    sample = stratified_label_sample(candidates, count - labeled_count)
     if not sample:
         print("No unlabeled, unskipped current matches are available.")
         return
-    print(f"Prepared {len(sample)} jobs: approximately 60% top-score-range and 40% remainder.")
+    print(f"Labeled: {labeled_count} / {count}")
+    print(f"Prepared up to {len(sample)} jobs using the existing stratified sample.")
     queue = deque(sample)
     selected_by_id = {candidate.job_id: candidate for candidate in sample}
     label_history: list[int] = []
-    displayed = 0
-    while queue:
+    while queue and labeled_count < count:
         candidate = queue.popleft()
-        displayed += 1
-        _prompt(candidate, displayed, len(sample))
+        _prompt(candidate, labeled_count, count)
         choice = input("Decision: ").strip().casefold()
         if choice == "q":
             print("Labeling paused; saved decisions will be skipped on resume.")
@@ -222,8 +251,10 @@ def run_label_session(db: Session, profile: Profile, count: int) -> None:
             previous_job_id = label_history.pop()
             if not undo_label(db, profile.id, previous_job_id):
                 raise RuntimeError("The previous label could not be undone.")
+            labeled_count -= 1
             queue.appendleft(selected_by_id[previous_job_id])
             queue.appendleft(candidate)
+            print(f"Labeled: {labeled_count} / {count}")
             print("Undid the previous label; that job is back in the queue.")
             continue
         if choice == "s":
@@ -235,13 +266,20 @@ def run_label_session(db: Session, profile: Profile, count: int) -> None:
             continue
         save_label(db, profile.id, candidate.job_id, int(choice))
         label_history.append(candidate.job_id)
-    print(f"Session complete: {len(label_history)} labels saved in this session.")
+        labeled_count += 1
+        print(f"Labeled: {labeled_count} / {count}")
+    print(f"Session complete: Labeled {labeled_count} / {count}.")
 
 
 def main() -> None:
     """Start an interactive relevance labeling session."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--count", type=int, default=100, help="Number of jobs to sample")
+    parser.add_argument(
+        "--count",
+        type=int,
+        default=100,
+        help="Target total number of saved labels for the profile",
+    )
     args = parser.parse_args()
     if args.count < 1:
         parser.error("--count must be positive")

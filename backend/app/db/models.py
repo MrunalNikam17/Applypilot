@@ -299,6 +299,27 @@ class Label(Base):
     )
 
 
+class LabelRecheck(Base):
+    """Second, blind relevance judgment stored separately from the original label."""
+
+    __tablename__ = "label_rechecks"
+    __table_args__ = (
+        UniqueConstraint("profile_id", "job_id", name="uq_label_rechecks_profile_job"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    job_id: Mapped[int] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    relevance: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    relabeled_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class LabelSkip(Base):
     """Persist explicit label-tool skips so resumed sessions do not repeat jobs."""
 
