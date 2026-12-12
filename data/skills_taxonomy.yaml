@@ -24,6 +24,9 @@ skills:
   - canonical: JavaScript
     category: languages
     aliases: [js, ecmascript, es6]
+  - canonical: Lua
+    category: languages
+    aliases: []
   - canonical: SQL
     category: languages
     aliases: [structured query language, t-sql, pl/sql, ansi sql]
@@ -134,7 +137,7 @@ skills:
     aliases: [recommender systems, recsys, collaborative filtering, matrix factorization]
   - canonical: Anomaly Detection
     category: ml_dl
-    aliases: [outlier detection, fraud detection models]
+    aliases: [outlier detection, fraud detection models, isolation forest, isolation forests]
   - canonical: Feature Engineering
     category: ml_dl
     aliases: [feature selection, feature extraction]
@@ -176,6 +179,9 @@ skills:
   - canonical: RAG
     category: llm_genai
     aliases: [retrieval augmented generation, retrieval-augmented generation, hybrid rag, graphrag]
+  - canonical: Mistral
+    category: llm_genai
+    aliases: [mistral ai, mistral 7b, mistral-7b]
   - canonical: LangChain
     category: llm_genai
     aliases: [lang chain]
@@ -276,7 +282,7 @@ skills:
     aliases: []
   - canonical: BERT
     category: nlp_cv_speech
-    aliases: [roberta, deberta, encoder models]
+    aliases: [roberta, deberta, distilbert, distilbert-base-uncased, encoder models]
   - canonical: Tokenization
     category: nlp_cv_speech
     aliases: [bpe, sentencepiece, tiktoken]
@@ -554,6 +560,9 @@ skills:
   - canonical: SQLite
     category: databases
     aliases: []
+  - canonical: Microsoft SQL Server
+    category: databases
+    aliases: [sql server, mssql, ms sql server]
   - canonical: Neo4j
     category: databases
     aliases: [graph database, cypher]
@@ -656,7 +665,7 @@ skills:
     aliases: [vue, vuejs, nuxt]
   - canonical: Angular
     category: frontend
-    aliases: []
+    aliases: [angular 17]
   - canonical: Vite
     category: frontend
     aliases: []

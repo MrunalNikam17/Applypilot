@@ -1,0 +1,134 @@
+education:
+  - id: iiit_vadodara_btech_cse
+    institution: IIIT Vadodara
+    degree: B.Tech
+    field: Computer Science and Engineering
+    start_year: 2023
+    end_year: 2027
+
+experience:
+  - id: reliance_gms_digital_software_engineering_intern
+    company: Reliance Industries GMS Digital
+    role: Software Engineering Intern
+    technologies:
+      - Angular 17
+      - Node.js
+      - Express
+      - SQL Server
+
+projects:
+  - id: ratelimitr
+    name: RateLimitr
+    description: Distributed rate limiter
+    tech_stack:
+      - TypeScript
+      - Redis
+      - Lua
+      - Nginx
+      - Docker
+    metrics: []
+  - id: youtuberag
+    name: YouTubeRAG
+    description: Chrome extension and FastAPI RAG application
+    tech_stack:
+      - Chrome extension
+      - FastAPI
+      - RAG
+      - FAISS
+      - BM25
+      - Groq
+      - React
+    metrics: []
+  - id: autotriage
+    name: AutoTriage
+    description: DistilBERT and LangGraph application using Mistral-7B, Whisper, and Streamlit
+    tech_stack:
+      - DistilBERT
+      - LangGraph
+      - Mistral-7B
+      - Whisper
+      - Streamlit
+    metrics: []
+  - id: ledgermind_ai
+    name: LedgerMind AI
+    description: Application built with FastAPI, React, TypeScript, Pandas, scikit-learn, and Isolation Forest
+    tech_stack:
+      - FastAPI
+      - React
+      - TypeScript
+      - Pandas
+      - Scikit-learn
+      - Isolation Forest
+      - Docker
+    metrics: []
+
+skills:
+  - canonical: Angular
+    source_terms: [Angular 17]
+    evidence_refs: [reliance_gms_digital_software_engineering_intern]
+  - canonical: Node.js
+    source_terms: [Node.js]
+    evidence_refs: [reliance_gms_digital_software_engineering_intern]
+  - canonical: Express.js
+    source_terms: [Express]
+    evidence_refs: [reliance_gms_digital_software_engineering_intern]
+  - canonical: Microsoft SQL Server
+    source_terms: [SQL Server]
+    evidence_refs: [reliance_gms_digital_software_engineering_intern]
+  - canonical: TypeScript
+    source_terms: [TypeScript]
+    evidence_refs: [ratelimitr, ledgermind_ai]
+  - canonical: Redis
+    source_terms: [Redis]
+    evidence_refs: [ratelimitr]
+  - canonical: Lua
+    source_terms: [Lua]
+    evidence_refs: [ratelimitr]
+  - canonical: Nginx
+    source_terms: [Nginx]
+    evidence_refs: [ratelimitr]
+  - canonical: Docker
+    source_terms: [Docker]
+    evidence_refs: [ratelimitr, ledgermind_ai]
+  - canonical: FastAPI
+    source_terms: [FastAPI]
+    evidence_refs: [youtuberag, ledgermind_ai]
+  - canonical: RAG
+    source_terms: [RAG]
+    evidence_refs: [youtuberag]
+  - canonical: FAISS
+    source_terms: [FAISS]
+    evidence_refs: [youtuberag]
+  - canonical: BM25
+    source_terms: [BM25]
+    evidence_refs: [youtuberag]
+  - canonical: Groq
+    source_terms: [Groq]
+    evidence_refs: [youtuberag]
+  - canonical: React
+    source_terms: [React]
+    evidence_refs: [youtuberag, ledgermind_ai]
+  - canonical: BERT
+    source_terms: [DistilBERT]
+    evidence_refs: [autotriage]
+  - canonical: LangGraph
+    source_terms: [LangGraph]
+    evidence_refs: [autotriage]
+  - canonical: Mistral
+    source_terms: [Mistral-7B]
+    evidence_refs: [autotriage]
+  - canonical: Speech Recognition
+    source_terms: [Whisper]
+    evidence_refs: [autotriage]
+  - canonical: Streamlit
+    source_terms: [Streamlit]
+    evidence_refs: [autotriage]
+  - canonical: Pandas
+    source_terms: [Pandas]
+    evidence_refs: [ledgermind_ai]
+  - canonical: scikit-learn
+    source_terms: [Scikit-learn]
+    evidence_refs: [ledgermind_ai]
+  - canonical: Anomaly Detection
+    source_terms: [Isolation Forest]
+    evidence_refs: [ledgermind_ai]

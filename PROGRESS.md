@@ -340,9 +340,24 @@
 
 ### Step 7 - Entry-level report and final checks (complete)
 - Final TECH-only seniority distribution: intern=209, new_grad=44, junior=1, mid=1,147, senior=1,021, staff=792, unknown=83 (3,297 TECH jobs).
-- Entry-level TECH by location: intern India=3/Remote=28/Global-only=178; new_grad=1/0/43; junior=0/0/1; mid=39/153/955. India-tagged entry-level total=43; India + Remote-bucket candidates=224. Remote country eligibility is not independently verified.
+- The previous entry-level summary incorrectly included mid-level jobs (India + Remote=224 was not an entry-level count). Corrected totals are recorded in the Phase 2A Step 0 pre-check below.
 - Current data quality: 4,732 jobs; 3,297 TECH and 1,435 non-TECH; 95.9% have skills; India=185, Remote outside India=608, Global-only=2,504 for TECH.
 - Ruff passes, mypy reports no issues in 40 source files, and all 88 tests pass. No Phase 2 work was started.
 
 ### Remaining
-- None. Data-correctness Steps 1-7 are complete; stopped before Phase 2, awaiting approval.
+- Phase 2A Steps 2-7 remain. Do not start Phase 2B.
+
+## Phase 2A - Profile and retrieval foundation
+
+### Step 0 - Pre-check (complete)
+- Correct strict early-career TECH counts (intern + new_grad + junior): India=4, Remote=28, Global-only=222, total=254.
+- Separate experience-screen bucket (TECH, min_exp <= 2 or null, and title-only seniority not senior/staff): India=17, Remote=129, Global-only=821, total=967. This is not equivalent to student eligibility.
+- Audited 15 random bucket examples. Some are clear internships or early-career postings, but others require production experience or graduate degrees; the filter alone cannot confirm student suitability.
+- Replaced the prior entry-level summary that included mid-level roles. No Phase 2B work started.
+
+### Step 1 - Profile seed (complete)
+- Created `data/profile_seed.yaml` with the supplied education, Reliance experience, and four projects. Project metrics remain empty because none were provided.
+- Added missing canonical taxonomy mappings for Lua, Microsoft SQL Server, Mistral-7B, DistilBERT, Isolation Forest, and Angular 17; verified all supplied skill technologies through `SkillNormalizer`.
+- Every canonical profile skill has evidence references to the experience or project IDs. Chrome extension is retained as a project format, not treated as a skill.
+- After approval, upserted 312 taxonomy entries and created one profile with 23 `profile_skills` rows. Skill proficiency is `unassessed` because no levels were provided.
+- Ruff, mypy, and pytest pass (111 tests). Phase 2A Steps 2-7 and Phase 2B have not started.

@@ -37,6 +37,38 @@ def test_normalizer_maps_aliases_and_unknowns() -> None:
     assert norm.normalize("unknown_xyz_framework") is None
 
 
+@pytest.mark.parametrize(
+    ("raw", "canonical"),
+    [
+        ("Angular 17", "Angular"),
+        ("Node.js", "Node.js"),
+        ("Express", "Express.js"),
+        ("SQL Server", "Microsoft SQL Server"),
+        ("TypeScript", "TypeScript"),
+        ("Redis", "Redis"),
+        ("Lua", "Lua"),
+        ("Nginx", "Nginx"),
+        ("Docker", "Docker"),
+        ("FastAPI", "FastAPI"),
+        ("RAG", "RAG"),
+        ("FAISS", "FAISS"),
+        ("BM25", "BM25"),
+        ("Groq", "Groq"),
+        ("React", "React"),
+        ("DistilBERT", "BERT"),
+        ("LangGraph", "LangGraph"),
+        ("Mistral-7B", "Mistral"),
+        ("Whisper", "Speech Recognition"),
+        ("Streamlit", "Streamlit"),
+        ("Pandas", "Pandas"),
+        ("Scikit-learn", "scikit-learn"),
+        ("Isolation Forest", "Anomaly Detection"),
+    ],
+)
+def test_profile_seed_technologies_map_to_canonical_skills(raw: str, canonical: str) -> None:
+    assert SkillNormalizer.from_yaml().normalize(raw) == canonical
+
+
 def test_text_extraction_respects_boundaries_for_short_tokens() -> None:
     norm = SkillNormalizer.from_yaml()
     text = (
