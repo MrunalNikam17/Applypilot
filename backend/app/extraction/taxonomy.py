@@ -16,6 +16,76 @@ from app.db.models import SkillsTaxonomy
 
 # Short or ambiguous tokens that should only match when case matches or as standalone words
 _SHORT_EXACT_TOKENS = {"C", "R", "Go", "ML", "CV", "PG", "AI", "DL", "JS", "TS"}
+_SECURITY_EXPLICIT_CONTEXT_RE = re.compile(
+    r"\b(?:appsec|infosec|cryptography|iam|identity and access management|"
+    r"encryption|tls|penetration testing|threat modeling|vulnerability management|"
+    r"secure coding)\b",
+    re.IGNORECASE,
+)
+_SECURITY_NEAR_CONTEXT_RE = re.compile(
+    r"\bsecurity\b.{0,80}\b(?:engineer(?:ing)?|appsec|infosec|cryptograph\w*|iam|"
+    r"vulnerabilit\w*|threat model\w*|penetration test\w*|access control|"
+    r"application|product|network|cloud|incident response)\b|"
+    r"\b(?:engineer(?:ing)?|appsec|infosec|cryptograph\w*|iam|vulnerabilit\w*|"
+    r"threat model\w*|penetration test\w*|access control|application|product|"
+    r"network|cloud|incident response)\b.{0,80}\bsecurity\b",
+    re.IGNORECASE,
+)
+_OS_DIRECT_CONTEXT_RE = re.compile(
+    r"\b(?:operating systems?|os internals|(?:linux|unix) kernels?)\b", re.IGNORECASE
+)
+_OS_NEAR_CONTEXT_RE = re.compile(
+    r"\b(?:memory management|processes)\b.{0,80}\b(?:operating systems?|os internals|"
+    r"kernel|linux|unix|low.level systems?)\b|"
+    r"\b(?:operating systems?|os internals|kernel|linux|unix|low.level systems?)\b"
+    r".{0,80}\b(?:memory management|processes)\b",
+    re.IGNORECASE,
+)
+_NETWORK_DIRECT_CONTEXT_RE = re.compile(
+    r"\b(?:computer networks?|computer networking|tcp\s*/?\s*ip|network protocols?|"
+    r"network engineering|network engineers?|routing protocols?)\b",
+    re.IGNORECASE,
+)
+_NETWORK_NEAR_CONTEXT_RE = re.compile(
+    r"\b(?:networking|dns|http|firewall|packet(?:s)?|routing)\b.{0,80}\b"
+    r"(?:network|protocol|engineer(?:ing)?|web|tcp|ip|routing|firewall|packet)\b|"
+    r"\b(?:network|protocol|engineer(?:ing)?|web|tcp|ip|routing|firewall|packet)\b"
+    r".{0,80}\b(?:networking|dns|http|firewall|packet(?:s)?|routing)\b",
+    re.IGNORECASE,
+)
+_DISTRIBUTED_DIRECT_CONTEXT_RE = re.compile(
+    r"\b(?:distributed systems?|raft|paxos|sharding|cap theorem)\b", re.IGNORECASE
+)
+_DISTRIBUTED_NEAR_CONTEXT_RE = re.compile(
+    r"\b(?:consensus|replication)\b.{0,80}\b(?:distributed|systems?|database|cluster|"
+    r"replica|leader|follower)\b|"
+    r"\b(?:distributed|systems?|database|cluster|replica|leader|follower)\b"
+    r".{0,80}\b(?:consensus|replication)\b",
+    re.IGNORECASE,
+)
+_DSA_DIRECT_CONTEXT_RE = re.compile(r"\bdata structures?\b", re.IGNORECASE)
+_DSA_NEAR_CONTEXT_RE = re.compile(
+    r"\b(?:algorithms?|problem solving)\b.{0,80}\b(?:data structures?|software|"
+    r"engineer(?:ing)?|coding|programming|computer science|complexity|graph|"
+    r"search|retrieval|algorithmic)\b|"
+    r"\b(?:data structures?|software|engineer(?:ing)?|coding|programming|"
+    r"computer science|complexity|graph|search|retrieval|algorithmic)\b"
+    r".{0,80}\b(?:algorithms?|problem solving)\b",
+    re.IGNORECASE,
+)
+_CONTEXTUAL_SKILL_RULES = {
+    "Security": (_SECURITY_EXPLICIT_CONTEXT_RE, _SECURITY_NEAR_CONTEXT_RE),
+    "Operating Systems": (_OS_DIRECT_CONTEXT_RE, _OS_NEAR_CONTEXT_RE),
+    "Computer Networks": (_NETWORK_DIRECT_CONTEXT_RE, _NETWORK_NEAR_CONTEXT_RE),
+    "Distributed Systems": (_DISTRIBUTED_DIRECT_CONTEXT_RE, _DISTRIBUTED_NEAR_CONTEXT_RE),
+    "Data Structures & Algorithms": (_DSA_DIRECT_CONTEXT_RE, _DSA_NEAR_CONTEXT_RE),
+}
+
+
+def _has_context_for_skill(canonical: str, text: str) -> bool:
+    """Reject ambiguous taxonomy aliases unless their surrounding text is technical."""
+    rules = _CONTEXTUAL_SKILL_RULES.get(canonical)
+    return rules is None or any(pattern.search(text) for pattern in rules)
 
 
 @dataclass(frozen=True)
@@ -201,7 +271,7 @@ class SkillNormalizer:
         for rule in self._rules:
             if rule.canonical in found:
                 continue
-            if rule.pattern.search(text):
+            if rule.pattern.search(text) and _has_context_for_skill(rule.canonical, text):
                 found.add(rule.canonical)
         return sorted(found)
 

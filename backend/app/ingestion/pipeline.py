@@ -20,7 +20,7 @@ from app.ingestion.base import BaseConnector
 from app.ingestion.company_loader import build_board_connector, load_companies
 from app.ingestion.connectors.adzuna import AdzunaConnector
 from app.ingestion.connectors.remotive import RemotiveConnector
-from app.ingestion.schemas import NormalizedJob, is_tech_role
+from app.ingestion.schemas import NormalizedJob, infer_seniority, is_tech_role
 
 logger = get_logger(__name__)
 
@@ -133,6 +133,7 @@ def upsert_job_with_skills(
         if extraction.effective_max_exp is not None
         else job_data.max_exp
     )
+    seniority = infer_seniority(job_data.title, min_exp)
     role_type = extraction.effective_role_type or job_data.role_type
     remote_type = (
         extraction.effective_remote_type
@@ -148,7 +149,7 @@ def upsert_job_with_skills(
         existing.is_tech = is_tech_role(job_data.title)
         existing.remote_type = remote_type
         existing.role_type = role_type
-        existing.seniority = job_data.seniority
+        existing.seniority = seniority
         existing.domain = job_data.domain
         existing.min_exp = min_exp
         existing.max_exp = max_exp
@@ -173,7 +174,7 @@ def upsert_job_with_skills(
             is_tech=is_tech_role(job_data.title),
             remote_type=remote_type,
             role_type=role_type,
-            seniority=job_data.seniority,
+            seniority=seniority,
             domain=job_data.domain,
             min_exp=min_exp,
             max_exp=max_exp,

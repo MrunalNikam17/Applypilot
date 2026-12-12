@@ -39,6 +39,58 @@ def test_rule_extractor_splits_required_and_nice_to_have_and_experience() -> Non
     assert "Python" not in res.nice_to_have_skills
 
 
+def test_rule_extractor_recognizes_required_and_preferred_headings() -> None:
+    extractor = RuleJDExtractor(SkillNormalizer.from_yaml())
+    description = (
+        "Requirements:\nPython\n"
+        "What you'll need:\nFastAPI\n"
+        "Qualifications:\nPostgreSQL\n"
+        "Nice to have:\nDocker\n"
+        "Preferred:\nKubernetes\n"
+        "Bonus:\nRust\n"
+        "Plus:\nGo\n"
+    )
+
+    result = extractor.extract(title="Software Engineer", description=description)
+
+    assert {"Python", "FastAPI", "PostgreSQL"} <= set(result.required_skills)
+    assert {"Docker", "Kubernetes", "Rust", "Go"} <= set(result.nice_to_have_skills)
+
+
+def test_rule_extractor_defaults_unsectioned_skills_to_required() -> None:
+    result = RuleJDExtractor(SkillNormalizer.from_yaml()).extract(
+        title="Software Engineer",
+        description="Build production services with Python and FastAPI.",
+    )
+
+    assert {"Python", "FastAPI"} <= set(result.required_skills)
+    assert result.nice_to_have_skills == []
+
+
+def test_rule_extractor_omits_boilerplate_before_skills() -> None:
+    extractor = RuleJDExtractor(SkillNormalizer.from_yaml())
+    description = (
+        "About Example Company\n"
+        "We build products with Python and Kubernetes.\n"
+        "About the role\n"
+        "Build services with Go.\n"
+        "What you'll do\n"
+        "Build more services with TypeScript.\n"
+        "Benefits\n"
+        "We offer a security plan and use Rust internally.\n"
+        "Equal Employment Opportunity\n"
+        "We are an equal opportunity employer. Apply with Java experience.\n"
+    )
+
+    result = extractor.extract(title="Software Engineer", description=description)
+
+    assert {"Go", "TypeScript"} <= set(result.required_skills)
+    assert "Python" not in result.required_skills
+    assert "Kubernetes" not in result.required_skills
+    assert "Rust" not in result.required_skills
+    assert "Java" not in result.required_skills
+
+
 def test_rule_extractor_intern_experience() -> None:
     norm = SkillNormalizer.from_yaml()
     extractor = RuleJDExtractor(norm)

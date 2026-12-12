@@ -29,13 +29,34 @@ _MIN_EXP_RE = re.compile(
     re.IGNORECASE,
 )
 _NICE_TO_HAVE_HEADER_RE = re.compile(
-    r"^\s*(?:nice\s+to\s+have|preferred(?:\s+qualifications|\s+skills)?|bonus(?:\s+points|\s+skills)?|"
-    r"good\s+to\s+have|plus(?:es)?|optional(?:\s+skills)?)\b",
+    r"^\s*(?:nice[\s-]+to[\s-]+have|preferred(?:\s+qualifications|\s+skills)?|"
+    r"bonus(?:\s+points|\s+skills)?|good[\s-]+to[\s-]+have|plus(?:es)?|"
+    r"optional(?:\s+skills)?)\b",
     re.IGNORECASE,
 )
 _REQUIRED_HEADER_RE = re.compile(
-    r"^\s*(?:required(?:\s+qualifications|\s+skills)?|requirements|minimum\s+qualifications|"
-    r"basic\s+qualifications|what\s+you\s+bring|must\s+have|who\s+you\s+are)\b",
+    r"^\s*(?:required(?:\s+qualifications|\s+skills)?|requirements?|qualifications?|"
+    r"minimum\s+qualifications|basic\s+qualifications|what\s+you(?:'|’)ll\s+need|"
+    r"what\s+you\s+need|what\s+you\s+bring|must\s+have|who\s+you\s+are)\b",
+    re.IGNORECASE,
+)
+_BOILERPLATE_HEADER_RE = re.compile(
+    r"^\s*(?:benefits?(?:\s+(?:and|&)\s+perks?)?|perks\s+and\s+benefits?|"
+    r"equal employment opportunity|eeo(?:/aa)?(?:\s+statement)?|"
+    r"about\s+(?!(?:the role|this role|the opportunity|this opportunity)\b)"
+    r"(?:us|the company|the organization|[A-Z][\w&.' -]{1,48}))\s*:?\s*$",
+    re.IGNORECASE,
+)
+_SECTION_HEADER_RE = re.compile(
+    r"^\s*(?:responsibilities|what you(?:'|’)ll do|what you(?:'|’)ll need|"
+    r"what you bring|who you are|requirements|qualifications|minimum qualifications|"
+    r"basic qualifications|required skills|preferred qualifications|nice to have|"
+    r"about the role|the role|your impact|what we offer|experience|skills)\s*:?\s*$",
+    re.IGNORECASE,
+)
+_EEO_TEXT_RE = re.compile(
+    r"\b(?:we are an equal opportunity employer|equal employment opportunity|"
+    r"equal opportunity employer|eeo/aa)\b",
     re.IGNORECASE,
 )
 
@@ -146,6 +167,31 @@ def extract_experience_range(title: str, description: str) -> tuple[float | None
     return (None, None)
 
 
+def strip_boilerplate_sections(description: str) -> str:
+    """Remove common company, benefits, and equal-opportunity boilerplate sections."""
+    cleaned: list[str] = []
+    skipping = False
+    for line in description.splitlines():
+        stripped = line.strip()
+        if _BOILERPLATE_HEADER_RE.match(stripped):
+            skipping = True
+            continue
+        if skipping:
+            if _SECTION_HEADER_RE.match(stripped):
+                skipping = False
+            else:
+                continue
+        eeo_match = _EEO_TEXT_RE.search(line)
+        if eeo_match:
+            prefix = line[: eeo_match.start()].strip()
+            if prefix:
+                cleaned.append(prefix)
+            skipping = True
+            continue
+        cleaned.append(line)
+    return "\n".join(cleaned)
+
+
 class RuleJDExtractor:
     """Fast deterministic extractor using skills taxonomy and regex heuristics."""
 
@@ -159,10 +205,11 @@ class RuleJDExtractor:
         nice_chunks: list[str] = []
         in_nice_section = False
 
-        for line in description.splitlines():
+        for line in strip_boilerplate_sections(description).splitlines():
             stripped = line.strip()
             if not stripped:
                 continue
+            stripped = re.sub(r"^(?:#{1,6}\s*|[-*]\s+)", "", stripped).strip()
             if _NICE_TO_HAVE_HEADER_RE.match(stripped):
                 in_nice_section = True
             elif _REQUIRED_HEADER_RE.match(stripped):

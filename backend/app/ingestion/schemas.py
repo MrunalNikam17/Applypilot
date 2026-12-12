@@ -50,6 +50,14 @@ _TECH_TITLE_KEYWORDS = (
     "sre",
     "site reliability",
     "security engineer",
+    "security researcher",
+    "appsec",
+    "infosec",
+    "mobile engineer",
+    "ios",
+    "android",
+    "react native",
+    "flutter",
     "systems engineer",
     "distributed systems",
     "nlp",
@@ -153,10 +161,18 @@ _IS_TECH_TITLE_KEYWORDS = (
     "infrastructure engineer",
     "cloud engineer",
     "security engineer",
+    "security researcher",
+    "appsec",
+    "infosec",
     "systems engineer",
     "database engineer",
     "network engineer",
     "technical staff",
+    "mobile engineer",
+    "ios",
+    "android",
+    "react native",
+    "flutter",
 )
 
 _NON_TECH_ROLE_KEYWORDS = (
@@ -300,6 +316,9 @@ def infer_remote_type(title: str, location: str | None, description: str = "") -
 
 def infer_role_type(title: str, description: str = "") -> str:
     """Classify role_type into 'intern', 'research', 'sde', or 'other'."""
+    if not is_tech_role(title):
+        return "other"
+
     t = title.lower()
     if any(kw in t for kw in ("intern", "internship", "co-op", "coop", "trainee", "apprentice")):
         return "intern"
@@ -343,7 +362,7 @@ def infer_role_type(title: str, description: str = "") -> str:
     return "other"
 
 
-def infer_seniority(title: str) -> str:
+def infer_seniority(title: str, min_exp: float | None = None) -> str:
     """Tag seniority so matchers can distinguish new graduates from junior roles."""
     t = title.lower()
     if any(kw in t for kw in ("intern", "internship", "co-op", "coop", "trainee")):
@@ -374,10 +393,33 @@ def infer_seniority(title: str) -> str:
         )
     ):
         return "junior"
+
+    mts_title = re.search(r"\bmember of technical staff\b|\btechnical staff\b", t)
+    if mts_title:
+        level_text = re.sub(r"\bmember of technical staff\b|\btechnical staff\b", " ", t)
+        explicit_staff_level = re.search(
+            r"\b(?:staff|principal|distinguished|fellow)\s+"
+            r"(?:\w+\s+){0,2}(?:engineer|scientist|developer|architect)\b",
+            level_text,
+        )
+        if explicit_staff_level:
+            return "staff"
+        if any(kw in level_text for kw in ("senior", "sr.", "sr ", "lead", "manager", "iii")):
+            return "senior"
+        if min_exp is not None and min_exp >= 8:
+            return "staff"
+        if min_exp is not None and min_exp >= 5:
+            return "senior"
+        return "mid"
+
+    if re.search(
+        r"(?:^|[/,( -])staff\+?\s+(?:\w+\s+){0,2}(?:engineer|scientist|developer|architect)\b",
+        t,
+    ):
+        return "staff"
     if any(
         kw in t
         for kw in (
-            "staff",
             "principal",
             "distinguished",
             "fellow",
@@ -385,7 +427,6 @@ def infer_seniority(title: str) -> str:
             "vice president",
             "head of",
             "director",
-            "architect",
         )
     ):
         return "staff"
@@ -402,6 +443,7 @@ def infer_seniority(title: str) -> str:
             "sde-3",
             "l5",
             "l6",
+            "architect",
         )
     ):
         return "senior"
@@ -411,8 +453,10 @@ def infer_seniority(title: str) -> str:
 
 
 def infer_domain(title: str, description: str = "") -> str:
-    """Tag domain into 'ai_ml', 'data', 'backend', 'fullstack', or 'other'."""
+    """Tag a technical role into its primary engineering domain."""
     t = title.lower()
+    if any(kw in t for kw in ("security", "cybersecurity", "appsec", "infosec")):
+        return "security"
     if any(
         kw in t
         for kw in (
@@ -438,13 +482,28 @@ def infer_domain(title: str, description: str = "") -> str:
         return "data"
     if any(kw in t for kw in ("full stack", "fullstack", "full-stack")):
         return "fullstack"
+    if any(kw in t for kw in ("mobile", "ios", "android", "react native", "flutter")):
+        return "mobile"
+    if any(kw in t for kw in ("frontend", "front-end", "front end", "ui engineer")):
+        return "frontend"
     if any(
         kw in t
-        for kw in ("backend", "back-end", "back end", "platform", "distributed", "systems")
+        for kw in ("devops", "site reliability", "sre", "infrastructure", "cloud engineer")
+    ):
+        return "devops"
+    if any(
+        kw in t
+        for kw in (
+            "backend",
+            "back-end",
+            "back end",
+            "platform",
+            "distributed",
+            "systems",
+            "api engineer",
+        )
     ) or re.search(r"\bapi\b", t):
         return "backend"
-    if any(kw in t for kw in ("frontend", "front-end")):
-        return "fullstack"
     desc_head = description[:1000].lower()
     if any(kw in desc_head for kw in ("pytorch", "tensorflow", "large language model", "rag")):
         return "ai_ml"

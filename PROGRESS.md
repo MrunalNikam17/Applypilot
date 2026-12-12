@@ -306,4 +306,12 @@
 - No additional ingest was started; Steps 4-7 were already completed and recorded above. No Phase 2 work was started.
 
 ### Remaining
-- None. Stopped after Step 7; awaiting approval before proceeding.
+- Data-correctness pass Steps 2-7 are in progress. Do not start Phase 2.
+
+## Data-correctness pass - 2026-12-12
+
+### Step 1 - Seniority audit (complete)
+- Sampled 25 random TECH jobs labeled `staff` and 25 labeled `senior`; the sample included Modal's `Member of Technical Staff - Machines` (5+ years) labeled `staff`, illustrating the false positive.
+- Changed seniority inference so Member/Technical Staff titles default to `mid`; explicit title levels take precedence, and extracted experience of 5+ years maps to `senior`, 8+ years to `staff`. Explicit `Staff Engineer`-style titles remain `staff`.
+- Recomputed all 4,732 stored seniority labels. 150 changed. TECH-only distribution after this step: intern=205, new_grad=44, junior=1, mid=1,138, senior=904, staff=898, unknown=83.
+- Added real-title cases from Databricks, Modal, Zoox, and Reddit. Ruff passes, mypy reports no issues in 40 source files, and all 54 tests pass.
