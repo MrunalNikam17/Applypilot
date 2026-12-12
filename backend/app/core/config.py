@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -25,6 +26,17 @@ class Settings(BaseSettings):
     # Embeddings
     embedding_model: str = Field(default="BAAI/bge-small-en-v1.5")
     embedding_dim: int = Field(default=384)
+
+    # Retrieval pre-filters; seniority is only a coarse gate before experience scoring.
+    retrieval_tech_only: bool = True
+    retrieval_location_bucket: Literal["all", "india", "remote", "global"] = "all"
+    retrieval_max_min_exp_years: float | None = Field(default=2.0, ge=0.0, le=30.0)
+    retrieval_include_unknown_experience: bool = True
+    retrieval_exclude_staff: bool = True
+    retrieval_exclude_senior: bool = True
+    retrieval_senior_min_exp_override: float = Field(default=3.0, ge=0.0, le=30.0)
+    retrieval_reranker_enabled: bool = False
+    retrieval_reranker_model: str = "BAAI/bge-reranker-base"
 
     # LLM Provider (OpenAI-compatible; defaults to Groq)
     llm_base_url: str = Field(default="https://api.groq.com/openai/v1")

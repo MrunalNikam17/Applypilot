@@ -7,6 +7,7 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
@@ -95,6 +96,7 @@ class Job(Base):
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     url: Mapped[str] = mapped_column(String(1024), nullable=False)
     embedding: Mapped[list[float] | None] = mapped_column(VectorType(384), nullable=True)
+    embedding_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     dedupe_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -136,6 +138,31 @@ class SkillsTaxonomy(Base):
     aliases: Mapped[list[str]] = mapped_column(StringListType(), nullable=False, default=list)
     category: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     embedding: Mapped[list[float] | None] = mapped_column(VectorType(384), nullable=True)
+    embedding_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class SkillStats(Base):
+    """TECH-job document frequency and inverse-frequency weight per canonical skill."""
+
+    __tablename__ = "skill_stats"
+    __table_args__ = (
+        CheckConstraint("tech_job_count >= 0", name="ck_skill_stats_nonnegative_job_count"),
+        CheckConstraint("total_tech_jobs >= 0", name="ck_skill_stats_nonnegative_total"),
+        CheckConstraint(
+            "tech_job_count <= total_tech_jobs",
+            name="ck_skill_stats_job_count_within_total",
+        ),
+    )
+
+    skill_canonical: Mapped[str] = mapped_column(
+        ForeignKey("skills_taxonomy.canonical", ondelete="CASCADE"), primary_key=True
+    )
+    tech_job_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    total_tech_jobs: Mapped[int] = mapped_column(Integer, nullable=False)
+    idf_weight: Mapped[float] = mapped_column(Float, nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
 
 class Profile(Base):
@@ -149,6 +176,8 @@ class Profile(Base):
     parsed_json: Mapped[dict[str, Any]] = mapped_column(
         JsonDictType(), nullable=False, default=dict
     )
+    embedding: Mapped[list[float] | None] = mapped_column(VectorType(384), nullable=True)
+    embedding_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

@@ -345,7 +345,7 @@
 - Ruff passes, mypy reports no issues in 40 source files, and all 88 tests pass. No Phase 2 work was started.
 
 ### Remaining
-- Phase 2A Steps 2-7 remain. Do not start Phase 2B.
+- None in Phase 2A. Stop before Phase 2B and wait for approval.
 
 ## Phase 2A - Profile and retrieval foundation
 
@@ -361,3 +361,43 @@
 - Every canonical profile skill has evidence references to the experience or project IDs. Chrome extension is retained as a project format, not treated as a skill.
 - After approval, upserted 312 taxonomy entries and created one profile with 23 `profile_skills` rows. Skill proficiency is `unassessed` because no levels were provided.
 - Ruff, mypy, and pytest pass (111 tests). Phase 2A Steps 2-7 and Phase 2B have not started.
+
+### Step 2 - Resume parser and profile API (complete)
+- Added bounded PDF text extraction with `pypdf`, common-heading section splitting, taxonomy-based rule skill extraction, and an optional LLM-to-`ProfileSchema` pass. Unsupported, encrypted, oversized, and textless PDFs return explicit errors; scanned PDFs require OCR.
+- Skills without evidence references are marked `unverified`; schema validation rejects references that do not identify an experience or project.
+- Added JSON and raw `application/pdf` PUT handling and GET `/profile`; optional LLM use is explicit and requires configuration. The single local profile endpoint returns 404 when no profile exists.
+- Verified GET `/profile` against PostgreSQL: HTTP 200 and 23 evidence-linked skills.
+- Ruff passes, mypy reports no issues in 44 source files, and all 127 tests pass. Phase 2A Steps 3-7 and Phase 2B remain.
+
+### Step 3 - Skill rarity weights (complete)
+- Added the `skill_stats` table and refresh script. IDF uses `ln((N + 1) / (df + 1))`, where `N` is every TECH job (including jobs without extracted skills) and `df` is the distinct number of TECH jobs containing the skill. Rule/LLM duplicate rows count once.
+- Applied migration `0007_skill_stats` and computed weights for 312 taxonomy skills across 3,297 TECH jobs; 281 skills occur in at least one TECH job.
+- Common examples: Python 0.7246 (1,597 jobs), Distributed Systems 1.1814 (1,011), Security 1.2659 (929). Rare examples with one posting—BM25, FAISS, and several others—have weight 7.4079. Taxonomy skills with zero postings receive the maximum `ln(3298)` weight.
+- Planned Phase 2B use: weighted coverage is the IDF-weighted mass of profile skills present in a job divided by the profile's total skill weight; “Improve your match” prioritizes missing required skills by IDF weight. The LLM will not compute match scores.
+- Ruff passes, mypy reports no issues in 46 source files, and all 132 tests pass. Phase 2A Steps 4-7 and Phase 2B remain.
+
+### Step 4 - Embeddings (complete)
+- Added resumable embeddings for TECH jobs, taxonomy skills, and profiles using `BAAI/bge-small-en-v1.5`; job input is title + a deterministic boilerplate-stripped description summary + deduplicated required skills.
+- Added model-and-content hashes so only changed inputs are embedded, committing job vectors in batches. Added profile vectors and hash columns in migration `0008_embedding_fingerprints`.
+- The existing `ix_jobs_embedding_hnsw` HNSW cosine index from the initial schema was verified in PostgreSQL.
+- First batch: 3,297 TECH jobs, 312 taxonomy skills, and 1 profile embedded. Job throughput was 6.87 jobs/sec (484.06 seconds for the full batch).
+- Re-run: 0 jobs re-embedded (3,297 skipped), 0 taxonomy skills re-embedded (312 skipped), and 0 profiles re-embedded (1 skipped).
+- Ruff and mypy pass; pytest passed after the implementation (136 tests at that point). Phase 2A Steps 5-7 and Phase 2B remained.
+
+### Step 5 - Hard retrieval filters (complete)
+- Added configurable TECH-only, India/Remote/Global bucket, minimum-experience, unknown-experience, staff exclusion, and senior exception filters. Defaults: TECH only, all locations, min_exp <= 2 or unknown, exclude staff, and allow senior only when min_exp <= 3.
+- Location buckets apply India location matching first, then remote type, then Global-only. These seniority labels are only pre-filters; Step 2B level-fit scoring remains out of scope.
+- Ruff and mypy pass; all 139 tests passed after filter implementation. Phase 2A Steps 6-7 and Phase 2B remain.
+
+### Step 6 - Hybrid retrieval (complete)
+- Added BM25 (`rank_bm25`) and pgvector cosine retrieval, each limited to 100 candidates and using Step 5 hard filters. Reciprocal-rank fusion uses `1 / (60 + rank)` and returns up to 100 candidates.
+- Added optional `BAAI/bge-reranker-base` cross-encoder reranking to the top 20; it is disabled by default and controlled by `RETRIEVAL_RERANKER_ENABLED`. RRF/reranker output is retrieval ranking only, not a match score; no LLM generates scores.
+- PostgreSQL end-to-end run: BM25=1,719.5 ms; dense pgvector=6.1 ms; RRF=15.7 ms; reranker=0.0 ms (disabled); total=1,741.4 ms. BM25 and dense each returned 100, fused to 100, then 20 shown.
+- Ruff and mypy pass, and all 144 tests pass. Phase 2A Step 7 remains; Phase 2B has not started.
+
+### Step 7 - Final report and retrieval (complete)
+- Final data report: 4,732 total jobs; 3,297 TECH (69.7%); 95.9% have skills; 73.2% have an experience range. TECH geography: India=185, Remote outside India=608, Global-only=2,504. TECH seniority: intern=209, junior=1, mid=1,147, new_grad=44, senior=1,021, staff=792, unknown=83.
+- Full data-quality output and all top 20 skill frequencies were printed from `scripts/data_quality_report.py`. India + Remote is 24.1%, above the ~20% guideline, while TECH volume remains below the 5,000 target.
+- Listed the largest overall and India-contributing boards in the final report. No companies were added. Seven India-hiring candidates were tested across Greenhouse, Lever, and Ashby using `scripts/validate_companies.py`; all 21 guessed board combinations returned 404, so none were safe to add without discovering their actual supported ATS board URLs.
+- Final profile retrieval returned 100 BM25 and 100 dense candidates, fused to 100; top 10 were printed. RRF is ranking-only; no match score was generated.
+- Ruff passes, mypy reports no issues in 50 source files, and all 144 tests pass. Phase 2A is complete; Phase 2B was not started.
