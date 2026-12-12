@@ -16,7 +16,11 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db.base import Base
 from app.db.models import IngestionRun, Job, JobSkill
-from app.extraction.jd_extractor import HybridJDExtractor
+from app.extraction.jd_extractor import (
+    HybridExtractionResult,
+    HybridJDExtractor,
+    JDExtractionSchema,
+)
 from app.extraction.llm_client import LLMClient
 from app.extraction.taxonomy import SkillNormalizer
 from app.ingestion.connectors import GreenhouseConnector, LeverConnector
@@ -83,6 +87,37 @@ async def test_postgres_upsert_does_not_grow_job_skills_on_repeat() -> None:
             db.rollback()
     finally:
         engine.dispose()
+
+
+def test_non_tech_upsert_ignores_llm_sde_role_type() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    identifier = uuid4().hex
+    job = NormalizedJob(
+        source="unit_test",
+        external_id=identifier,
+        company="Example",
+        title="Technical Recruiter",
+        description_raw="Recruit engineers and coordinate interviews.",
+        location="New York",
+        role_type="other",
+        url=f"https://example.invalid/jobs/{identifier}",
+        dedupe_hash=compute_dedupe_hash("Example", "Technical Recruiter", "New York"),
+    )
+    extraction = HybridExtractionResult(
+        rule_extraction=JDExtractionSchema(role_type="other"),
+        llm_extraction=JDExtractionSchema(role_type="sde"),
+    )
+
+    with Session(engine) as db:
+        stored, status = upsert_job_with_skills(db, job, extraction)
+
+        assert status == "inserted"
+        assert stored is not None
+        assert stored.is_tech is False
+        assert stored.role_type == "other"
+
+    engine.dispose()
 
 
 @pytest.mark.asyncio

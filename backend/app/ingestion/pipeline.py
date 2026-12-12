@@ -134,7 +134,8 @@ def upsert_job_with_skills(
         else job_data.max_exp
     )
     seniority = infer_seniority(job_data.title, min_exp)
-    role_type = extraction.effective_role_type or job_data.role_type
+    is_tech = is_tech_role(job_data.title)
+    role_type = (extraction.effective_role_type or job_data.role_type) if is_tech else "other"
     remote_type = (
         extraction.effective_remote_type
         if extraction.effective_remote_type != "unknown"
@@ -146,7 +147,7 @@ def upsert_job_with_skills(
         existing.title = job_data.title
         existing.description_raw = job_data.description_raw
         existing.location = job_data.location
-        existing.is_tech = is_tech_role(job_data.title)
+        existing.is_tech = is_tech
         existing.remote_type = remote_type
         existing.role_type = role_type
         existing.seniority = seniority
@@ -171,7 +172,7 @@ def upsert_job_with_skills(
             title=job_data.title,
             description_raw=job_data.description_raw,
             location=job_data.location,
-            is_tech=is_tech_role(job_data.title),
+            is_tech=is_tech,
             remote_type=remote_type,
             role_type=role_type,
             seniority=seniority,

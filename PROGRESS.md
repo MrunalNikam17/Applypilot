@@ -305,13 +305,44 @@
 - Ruff passes, mypy reports no issues in 40 source files, and all 46 tests pass.
 - No additional ingest was started; Steps 4-7 were already completed and recorded above. No Phase 2 work was started.
 
-### Remaining
-- Data-correctness pass Steps 2-7 are in progress. Do not start Phase 2.
-
 ## Data-correctness pass - 2026-12-12
 
 ### Step 1 - Seniority audit (complete)
 - Sampled 25 random TECH jobs labeled `staff` and 25 labeled `senior`; the sample included Modal's `Member of Technical Staff - Machines` (5+ years) labeled `staff`, illustrating the false positive.
 - Changed seniority inference so Member/Technical Staff titles default to `mid`; explicit title levels take precedence, and extracted experience of 5+ years maps to `senior`, 8+ years to `staff`. Explicit `Staff Engineer`-style titles remain `staff`.
-- Recomputed all 4,732 stored seniority labels. 150 changed. TECH-only distribution after this step: intern=205, new_grad=44, junior=1, mid=1,138, senior=904, staff=898, unknown=83.
+- The initial title/min-exp pass changed 150 of 4,732 rows. After rule re-extraction refreshed experience fields and the remaining classifier fixes, the final TECH-only seniority distribution is intern=209, new_grad=44, junior=1, mid=1,147, senior=1,021, staff=792, unknown=83.
 - Added real-title cases from Databricks, Modal, Zoox, and Reddit. Ruff passes, mypy reports no issues in 40 source files, and all 54 tests pass.
+
+### Step 2 - Skill false-positive cleanup (complete)
+- Sampled 10 descriptions per noisy skill before cleanup. Generic triggers included EEO/security boilerplate, “processes” for Operating Systems, URLs/networking events for Computer Networks, ordinary consensus for Distributed Systems, and generic problem-solving references for DSA.
+- Added context gates for Security, Operating Systems, Computer Networks, Distributed Systems, and Data Structures & Algorithms, plus removal of EEO, benefits, and about-the-company sections before rule extraction.
+- Re-extracted all 4,732 stored descriptions without fetching postings. Rebuilt 40,499 rule skill rows while preserving 170 LLM-source rows.
+- New top 20 by job frequency: Python 2,247; Machine Learning 1,523; Large Language Models 1,375; Distributed Systems 1,334; Security 1,329; AWS 1,130; Go 1,100; Kubernetes 945; Java 874; AI Agents 760; CI/CD 735; TypeScript 725; GCP 698; SQL 684; RLHF 672; C++ 657; Azure 616; Linear Algebra 598; JavaScript 565; Databricks 526.
+- Ruff passes, mypy reports no issues in 40 source files, and all 87 tests pass.
+
+### Step 3 - Required versus nice-to-have (complete)
+- The rule extractor defaults unsectioned skills to required; `Requirements`, `What you'll need`, and `Qualifications` switch to required, while `Nice to have`, `Preferred`, `Bonus`, and `Plus` switch to nice-to-have. A skill found in both sections is retained as required.
+- After re-extraction, 1,207 of 4,535 jobs with rule-extracted skills have both required and nice-to-have types. Counting all sources, 1,234 of 4,536 jobs with skills have both types.
+- Added heading and default-behavior tests. Ruff, mypy, and pytest pass (87 tests).
+
+### Step 4 - Role and domain backfill (complete)
+- Recomputed role type, domain, seniority, and TECH status from stored job data; no postings were refetched. All 1,435 non-TECH jobs now have `role_type=other`; no non-TECH job remains labeled `sde`.
+- Added `devops`, `security`, `mobile`, and `frontend` domains and added matching mobile/security roles to the TECH classifier and target filter.
+- TECH domain counts: ai_ml=922, backend=513, data=149, devops=255, frontend=47, fullstack=136, mobile=81, other=921, security=273.
+- Added classifier coverage for non-TECH role types and new domains. Ruff, mypy, and pytest pass (87 tests).
+
+### Step 5 - Remotive categories (complete)
+- Queried `software-dev`, `data`, `devops`, and `ai-ml` live: 13 jobs in each category, 13 unique jobs across the four responses, and 4 surviving tech-role normalization.
+
+### Step 6 - Idempotency evidence (complete)
+- Using the recorded repeated Stage 1 command `python scripts/ingest.py --limit 100 --llm-smart`: jobs were 304 before and 304 after; `job_skills` were 2,565 before and after (rule=2,403; LLM=162).
+- Replay inserted 0 jobs, updated 303, skipped 1 cross-source duplicate, and failed 0. The live PostgreSQL integration test still passes after the data-correctness changes.
+
+### Step 7 - Entry-level report and final checks (complete)
+- Final TECH-only seniority distribution: intern=209, new_grad=44, junior=1, mid=1,147, senior=1,021, staff=792, unknown=83 (3,297 TECH jobs).
+- Entry-level TECH by location: intern India=3/Remote=28/Global-only=178; new_grad=1/0/43; junior=0/0/1; mid=39/153/955. India-tagged entry-level total=43; India + Remote-bucket candidates=224. Remote country eligibility is not independently verified.
+- Current data quality: 4,732 jobs; 3,297 TECH and 1,435 non-TECH; 95.9% have skills; India=185, Remote outside India=608, Global-only=2,504 for TECH.
+- Ruff passes, mypy reports no issues in 40 source files, and all 88 tests pass. No Phase 2 work was started.
+
+### Remaining
+- None. Data-correctness Steps 1-7 are complete; stopped before Phase 2, awaiting approval.
