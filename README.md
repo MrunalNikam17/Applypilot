@@ -70,9 +70,14 @@ An explainable, Naukri-style AI job portal built on a **compute-first, explain-s
    # Stage 1: test with 100 jobs
    python scripts/ingest.py --limit 100
 
-   # Stage 2: full ingestion (5,000+ jobs)
-   python scripts/ingest.py --no-llm
+   # Full, rule-first ingestion (all configured boards; smart LLM calls capped per run)
+   python scripts/ingest.py
+
+   # Resume an interrupted run using the run ID printed at startup
+   python scripts/ingest.py --resume-run <run-id>
    ```
+
+   Set `LLM_MAX_CALLS_PER_RUN` to control the maximum smart LLM extractions per run (default: 100).
 
 7. **Inspect data quality metrics**
    ```powershell

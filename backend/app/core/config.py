@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     ingest_concurrency: int = Field(default=6)
     ingest_request_timeout: float = Field(default=20.0)
     ingest_log_level: str = Field(default="INFO")
+    llm_max_calls_per_run: int = Field(default=100, ge=0)
     companies_config_path: Path = Field(default=Path("data/companies.yaml"))
     taxonomy_config_path: Path = Field(default=Path("data/skills_taxonomy.yaml"))
 

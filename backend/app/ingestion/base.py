@@ -64,6 +64,11 @@ class BaseConnector(ABC):
 
     source_name: str
 
+    @property
+    def connector_key(self) -> str:
+        """Return a stable identity for resumable progress tracking."""
+        return self.source_name
+
     @abstractmethod
     async def fetch_raw(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:
         """Fetch raw job dictionaries from the upstream API."""

@@ -74,26 +74,53 @@ def build_quality_report(db: Session) -> dict[str, object]:
         .limit(20)
     ).all()
 
-    india_jobs = (
+    india_location = (
+        Job.location.ilike("%india%")
+        | Job.location.ilike("%bengaluru%")
+        | Job.location.ilike("%bangalore%")
+        | Job.location.ilike("%hyderabad%")
+        | Job.location.ilike("%pune%")
+        | Job.location.ilike("%mumbai%")
+        | Job.location.ilike("%delhi%")
+        | Job.location.ilike("%gurgaon%")
+        | Job.location.ilike("%gurugram%")
+        | Job.location.ilike("%noida%")
+        | Job.location.ilike("%chennai%")
+    )
+    india_jobs = db.scalar(select(func.count(Job.id)).where(india_location)) or 0
+    remote_jobs = (
+        db.scalar(select(func.count(Job.id)).where(Job.remote_type == "remote")) or 0
+    )
+    tech_india_jobs = (
+        db.scalar(select(func.count(Job.id)).where(Job.is_tech.is_(True), india_location)) or 0
+    )
+    tech_remote_jobs = (
         db.scalar(
             select(func.count(Job.id)).where(
-                Job.location.ilike("%india%")
-                | Job.location.ilike("%bengaluru%")
-                | Job.location.ilike("%bangalore%")
-                | Job.location.ilike("%hyderabad%")
-                | Job.location.ilike("%pune%")
-                | Job.location.ilike("%mumbai%")
-                | Job.location.ilike("%delhi%")
-                | Job.location.ilike("%gurgaon%")
-                | Job.location.ilike("%gurugram%")
-                | Job.location.ilike("%noida%")
-                | Job.location.ilike("%chennai%")
+                Job.is_tech.is_(True),
+                ~india_location,
+                Job.remote_type == "remote",
             )
         )
         or 0
     )
-    remote_jobs = (
-        db.scalar(select(func.count(Job.id)).where(Job.remote_type == "remote")) or 0
+    tech_global_only_jobs = (
+        db.scalar(
+            select(func.count(Job.id)).where(
+                Job.is_tech.is_(True),
+                ~india_location,
+                Job.remote_type != "remote",
+            )
+        )
+        or 0
+    )
+    tech_seniority_dist = dict(
+        db.execute(
+            select(Job.seniority, func.count(Job.id))
+            .where(Job.is_tech.is_(True))
+            .group_by(Job.seniority)
+            .order_by(Job.seniority)
+        ).all()
     )
     domain_dist = dict(
         db.execute(
@@ -141,9 +168,13 @@ def build_quality_report(db: Session) -> dict[str, object]:
         "pct_with_exp_range": pct(jobs_with_exp),
         "role_type_distribution": role_dist,
         "seniority_distribution": seniority_dist,
+        "tech_seniority_distribution": tech_seniority_dist,
         "domain_distribution": domain_dist,
         "india_jobs": india_jobs,
         "remote_jobs": remote_jobs,
+        "tech_india_jobs": tech_india_jobs,
+        "tech_remote_jobs": tech_remote_jobs,
+        "tech_global_only_jobs": tech_global_only_jobs,
         "top_skills": [(str(s), int(c)) for s, c in top_skills],
         "duplicate_rate_pct": duplicate_rate,
         "total_fetched_logged": fetched_sum,
@@ -176,6 +207,12 @@ def main() -> None:
         f"remote_type=='remote'={report['remote_jobs']}"
     )
     print(
+        "TECH-only geography       : "
+        f"India={report['tech_india_jobs']}, "
+        f"Remote outside India={report['tech_remote_jobs']}, "
+        f"Global-only={report['tech_global_only_jobs']}"
+    )
+    print(
         f"Logged duplicate rate     : {report['duplicate_rate_pct']:.2f}% "
         f"({report['total_duplicates_logged']}/{report['total_fetched_logged']} fetched)"
     )
@@ -197,6 +234,10 @@ def main() -> None:
 
     print("\nseniority distribution:")
     for sen, cnt in report["seniority_distribution"].items():  # type: ignore[union-attr]
+        print(f"  - {sen:12s}: {cnt}")
+
+    print("\nTECH-only seniority distribution:")
+    for sen, cnt in report["tech_seniority_distribution"].items():  # type: ignore[union-attr]
         print(f"  - {sen:12s}: {cnt}")
 
     print("\ndomain distribution:")

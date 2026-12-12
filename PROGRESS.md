@@ -93,8 +93,210 @@
 - LLM: 58 succeeded, 0 fell back, 246 stayed rule-only. Three HTTP 429 responses occurred during retries.
 - Quality report: 304 total jobs, 233 tech (76.6%), 98.7% with skills, 59.9% with experience; full output captured in the session.
 
+### Step 4 - Idempotency proof (complete)
+- Pre-replay PostgreSQL counts: 304 jobs; 2,565 `job_skills` (rule 2,403; LLM 162).
+- Re-ran the identical command `python scripts/ingest.py --limit 100 --llm-smart`.
+- Replay result: 0 inserts, 303 updates, 1 cross-source duplicate; 4,837 fetched, 4,533 limit-skipped, and 0 failed.
+- Post-replay counts remained exactly 304 jobs and 2,565 `job_skills` (rule 2,403; LLM 162).
+- Replay LLM totals: 53 succeeded, 5 fell back after rate-limit/error, and 246 were skipped for rule-only extraction.
+- Added `@pytest.mark.integration` coverage against the configured live PostgreSQL database; the repeated upsert leaves `job_skills` unchanged. The full suite passes (42 tests).
+- Ruff and mypy pass.
+
+### Step 5 - Stage 1 quality and source investigation (complete)
+- Updated Remotive to query `software-dev`, `data`, `devops`, and `ai-ml`. The live endpoint returned the same 14 job IDs for each category query; the tech-role filter retained 4 jobs. This is upstream category-filter behavior, not pipeline pagination: the endpoint exposed no pagination cursor/parameter in these responses.
+- Queried all 73 configured Greenhouse/Lever/Ashby boards with tech filtering disabled. All 73 succeeded; 34 had India-location jobs. Top 10 by normalized India-location job count:
+
+  | Board | ATS | India-location jobs |
+  | --- | --- | ---: |
+  | PayTM | Lever | 155 |
+  | Okta | Greenhouse | 103 |
+  | Zscaler | Greenhouse | 84 |
+  | MongoDB | Greenhouse | 83 |
+  | Meesho | Lever | 61 |
+  | Databricks | Greenhouse | 59 |
+  | Stripe | Greenhouse | 49 |
+  | Sarvam AI | Ashby | 48 |
+  | Rubrik | Greenhouse | 36 |
+  | GitLab | Greenhouse | 17 |
+
+- Stage 1 TECH geography (exclusive buckets): India 6; Remote outside India 13; Global-only 214.
+- Full Stage 1 data-quality report:
+
+  ```text
+  === ApplyPilot Data Quality Report ===
+  Total jobs in DB          : 304
+  Tech / non-tech jobs      : 233 (76.6%) / 71 (23.4%)
+  % with extracted skills   : 98.7% (rule: 98.7%, llm: 19.1%)
+  % with experience range   : 59.9%
+  Geography summary         : India-tagged=6, remote_type=='remote'=14
+  TECH-only geography       : India=6, Remote outside India=13, Global-only=214
+  Logged duplicate rate     : 0.02% (6/29017 fetched)
+  Logged skipped counts     : limit=13602, duplicate=6
+  Skipped counts by source:
+    - adzuna      : limit=0, duplicate=0
+    - ashby       : limit=2774, duplicate=0
+    - greenhouse  : limit=10072, duplicate=6
+    - lever       : limit=756, duplicate=0
+    - remotive    : limit=0, duplicate=0
+
+  Jobs per source:
+    - ashby       : 100
+    - greenhouse  : 100
+    - lever       : 100
+    - remotive    : 4
+
+  role_type distribution:
+    - intern      : 23
+    - other       : 8
+    - research    : 10
+    - sde         : 263
+
+  seniority distribution:
+    - intern      : 23
+    - mid         : 180
+    - new_grad    : 13
+    - senior      : 30
+    - staff       : 52
+    - unknown     : 6
+
+  domain distribution:
+    - ai_ml       : 111
+    - backend     : 45
+    - data        : 3
+    - fullstack   : 10
+    - other       : 135
+
+  Top 20 skills by job frequency:
+     1. Security                  : 198
+     2. Python                    : 185
+     3. Large Language Models     : 117
+     4. Caching                   : 103
+     5. OpenAI API                : 100
+     6. JavaScript                : 92
+     7. Machine Learning          : 92
+     8. TypeScript                : 89
+     9. Java                      : 79
+    10. Data Structures & Algorithms: 76
+    11. C++                       : 71
+    12. Distributed Systems       : 69
+    13. Go                        : 60
+    14. Operating Systems         : 46
+    15. Kubernetes                : 41
+    16. LLM Evaluation            : 36
+    17. System Design             : 35
+    18. AWS                       : 33
+    19. CI/CD                     : 32
+    20. RLHF                      : 32
+  ```
+- Ruff, mypy, and pytest pass (43 tests).
+
+### Step 6 - Resumable rule-first full ingestion (implementation complete)
+- Added `ingestion_board_runs` with a migration and stable per-board keys. Every run prints a run ID; `--resume-run <id>` skips boards marked completed while retrying unfinished/failed boards. Board counters are persisted and printed as each board completes.
+- The default full run processes all normalized jobs from all configured boards (no source limit unless `--limit` is explicitly supplied).
+- Smart LLM extraction is the CLI default and targets weak rule results or AI/ML, SDE/SWE, intern, research, and new-grad roles. `LLM_MAX_CALLS_PER_RUN` defaults to 100 and is a hard per-run cap, including resumed runs.
+- Existing shared HTTP helper retries transient request errors with exponential backoff; added a regression test for retrying network errors. Existing LLM handling uses exponential backoff for Groq 429s and falls back to rule extraction after retries.
+- Added resume and LLM priority/cap coverage. PostgreSQL migrated to `0005_ingestion_board_runs`; Ruff passes, mypy has no issues in 37 source files, and all 46 tests pass.
+
+### Step 7 - Full ingest and final report (complete)
+- Completed uncapped full ingestion across all 75 connectors using run ID `27a99045-4151-4265-932b-ae31e5c9b32e`. The first attempt exposed an overlong multi-location value; after migrating `jobs.location` to `TEXT`, resumed the same run. All 75 boards completed, 0 failed.
+- Full-run summary: 4,832 fetched; 4,428 inserted; 303 updated; 101 cross-source duplicates skipped; 0 limit-skipped; 0 failed. LLM: 94 succeeded, 6 fell back after rate-limit errors, and 4,732 remained rules-only. The 100-call cap was observed across the resume.
+- Final database: 4,732 jobs, 3,273 TECH and 1,459 non-tech. TECH India=185; remote outside India=602; global-only=2,486. India + Remote is 787/3,273 = 24.0%, above the ~20% threshold.
+- TECH is below the 5,000 target. Largest TECH board contributors:
+
+  | Board | ATS | TECH jobs |
+  | --- | --- | ---: |
+  | OpenAI | Ashby | 296 |
+  | Anthropic | Greenhouse | 228 |
+  | Palantir | Lever | 173 |
+  | Databricks | Greenhouse | 161 |
+  | Waymo | Greenhouse | 125 |
+  | Elastic | Greenhouse | 124 |
+  | Affirm | Greenhouse | 123 |
+  | Okta | Greenhouse | 119 |
+  | Cloudflare | Greenhouse | 114 |
+  | Stripe | Greenhouse | 110 |
+
+- Possible India-focused employers to investigate: Razorpay, PhonePe, Swiggy, BrowserStack, Freshworks, and Postman. No company was added. Guessed Greenhouse/Lever/Ashby slugs for those candidates were dead or empty in `scripts/validate_companies.py`; Navi's validated Ashby board had only 4 US-located jobs. Locate official ATS slugs and validate again before adding.
+- Final full data-quality report:
+
+  ```text
+  === ApplyPilot Data Quality Report ===
+  Total jobs in DB          : 4732
+  Tech / non-tech jobs      : 3273 (69.2%) / 1459 (30.8%)
+  % with extracted skills   : 99.2% (rule: 99.2%, llm: 1.3%)
+  % with experience range   : 73.2%
+  Geography summary         : India-tagged=264, remote_type=='remote'=829
+  TECH-only geography       : India=185, Remote outside India=602, Global-only=2486
+  Logged duplicate rate     : 0.32% (107/33849 fetched)
+  Logged skipped counts     : limit=13602, duplicate=107
+  Skipped counts by source:
+    - adzuna      : limit=0, duplicate=0
+    - ashby       : limit=2774, duplicate=3
+    - greenhouse  : limit=10072, duplicate=103
+    - lever       : limit=756, duplicate=1
+    - remotive    : limit=0, duplicate=0
+
+  Jobs per source:
+    - ashby       : 1021
+    - greenhouse  : 3356
+    - lever       : 351
+    - remotive    : 4
+
+  role_type distribution:
+    - intern      : 392
+    - other       : 68
+    - research    : 168
+    - sde         : 4104
+
+  seniority distribution:
+    - intern      : 392
+    - junior      : 6
+    - mid         : 1314
+    - new_grad    : 65
+    - senior      : 1369
+    - staff       : 1497
+    - unknown     : 89
+
+  TECH-only seniority distribution:
+    - intern      : 205
+    - junior      : 1
+    - mid         : 1055
+    - new_grad    : 44
+    - senior      : 850
+    - staff       : 1039
+    - unknown     : 79
+
+  domain distribution:
+    - ai_ml       : 1203
+    - backend     : 749
+    - data        : 172
+    - fullstack   : 182
+    - other       : 2426
+
+  Top 20 skills by job frequency:
+     1. Security                  : 2422
+     2. Python                    : 2319
+     3. Machine Learning          : 1766
+     4. Distributed Systems       : 1487
+     5. Large Language Models     : 1461
+     6. AWS                       : 1271
+     7. Go                        : 1154
+     8. Operating Systems         : 1124
+     9. Kubernetes                : 968
+    10. AI Agents                 : 914
+    11. Java                      : 908
+    12. Data Structures & Algorithms: 866
+    13. Computer Networks         : 855
+    14. GCP                       : 826
+    15. TypeScript                : 764
+    16. CI/CD                     : 758
+    17. Azure                     : 742
+    18. RLHF                      : 736
+    19. SQL                       : 718
+    20. C++                       : 671
+  ```
+- Ruff passes, mypy reports no issues in 38 source files, and all 46 tests pass.
+- No Phase 2 work was started.
+
 ### Remaining
-- Step 4: prove Stage 1 idempotency against real PostgreSQL and add a real-Postgres integration test.
-- Step 5: capture the complete Stage 1 quality report, TECH-only geography, Remotive category findings, and India-hiring board rankings.
-- Step 6: implement resumable, rule-first full ingestion with bounded/retried LLM calls, network retries, and per-board progress.
-- Step 7: run the full ingest and report final quality, skills, TECH count, geography, seniority, and any target gaps.
+- None. Stopped after Step 7; awaiting approval before proceeding.

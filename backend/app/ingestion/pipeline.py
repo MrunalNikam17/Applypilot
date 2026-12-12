@@ -5,14 +5,15 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from uuid import uuid4
 
 import httpx
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
-from app.db.models import IngestionRun, Job, JobSkill
+from app.db.models import IngestionBoardRun, IngestionRun, Job, JobSkill
 from app.extraction.jd_extractor import HybridExtractionResult, HybridJDExtractor
 from app.extraction.taxonomy import SkillNormalizer, seed_taxonomy_db
 from app.ingestion.base import BaseConnector
@@ -37,16 +38,20 @@ class SourceStats:
     skipped_duplicate: int = 0
     failed_count: int = 0
     duplicate_count: int = 0
+    llm_calls_count: int = 0
     llm_success_count: int = 0
     llm_fallback_count: int = 0
     llm_skipped_count: int = 0
+    status: str = "pending"
 
 
 @dataclass
 class IngestionSummary:
     """Aggregate statistics returned by an ingestion run."""
 
+    run_id: str = ""
     by_source: dict[str, SourceStats] = field(default_factory=dict)
+    by_board: dict[str, SourceStats] = field(default_factory=dict)
 
     @property
     def total_fetched(self) -> int:
@@ -88,6 +93,10 @@ class IngestionSummary:
     @property
     def total_llm_success(self) -> int:
         return sum(s.llm_success_count for s in self.by_source.values())
+
+    @property
+    def total_llm_calls(self) -> int:
+        return sum(s.llm_calls_count for s in self.by_source.values())
 
     @property
     def total_llm_fallback(self) -> int:
@@ -242,14 +251,57 @@ class IngestionPipeline:
         connector: BaseConnector,
         client: httpx.AsyncClient,
         sem: asyncio.Semaphore,
-    ) -> tuple[str, list[NormalizedJob], bool]:
+    ) -> tuple[BaseConnector, list[NormalizedJob], bool]:
         async with sem:
             try:
                 jobs = await connector.fetch_normalized(client)
-                return connector.source_name, jobs, False
+                return connector, jobs, False
             except Exception as exc:
-                logger.warning("Connector %s failed: %s", connector.source_name, exc)
-                return connector.source_name, [], True
+                logger.warning("Connector %s failed: %s", connector.connector_key, exc)
+                return connector, [], True
+
+    @staticmethod
+    def _stats_from_board_run(board_run: IngestionBoardRun) -> SourceStats:
+        return SourceStats(
+            source=board_run.source,
+            fetched_count=board_run.fetched_count,
+            inserted_count=board_run.inserted_count,
+            updated_count=board_run.updated_count,
+            skipped_count=board_run.skipped_count,
+            skipped_limit=board_run.skipped_limit,
+            skipped_duplicate=board_run.skipped_duplicate,
+            failed_count=board_run.failed_count,
+            duplicate_count=board_run.skipped_duplicate,
+            llm_calls_count=board_run.llm_calls_count,
+            llm_success_count=board_run.llm_success_count,
+            llm_fallback_count=board_run.llm_fallback_count,
+            llm_skipped_count=board_run.llm_skipped_count,
+            status=board_run.status,
+        )
+
+    @staticmethod
+    def _add_stats(target: SourceStats, value: SourceStats) -> None:
+        target.fetched_count += value.fetched_count
+        target.inserted_count += value.inserted_count
+        target.updated_count += value.updated_count
+        target.skipped_count += value.skipped_count
+        target.skipped_limit += value.skipped_limit
+        target.skipped_duplicate += value.skipped_duplicate
+        target.failed_count += value.failed_count
+        target.duplicate_count += value.duplicate_count
+        target.llm_calls_count += value.llm_calls_count
+        target.llm_success_count += value.llm_success_count
+        target.llm_fallback_count += value.llm_fallback_count
+        target.llm_skipped_count += value.llm_skipped_count
+
+    @staticmethod
+    def _print_board_progress(connector_key: str, stats: SourceStats) -> None:
+        print(
+            f"Board {connector_key}: fetched={stats.fetched_count} "
+            f"inserted={stats.inserted_count} updated={stats.updated_count} "
+            f"skipped={stats.skipped_count} failed={stats.failed_count} "
+            f"status={stats.status}"
+        )
 
     async def run(
         self,
@@ -259,19 +311,88 @@ class IngestionPipeline:
         use_llm: bool = True,
         llm_limit: int | None = None,
         smart_llm: bool = False,
+        run_id: str | None = None,
         seed_taxonomy: bool = True,
         http_client: httpx.AsyncClient | None = None,
     ) -> IngestionSummary:
         """Fetch jobs from connectors, extract skills, and persist idempotently."""
+        settings = get_settings()
+        active_run_id = run_id or str(uuid4())
         if seed_taxonomy:
             seed_taxonomy_db(self.db, self.normalizer)
 
         active_connectors = (
             connectors if connectors is not None else self.build_default_connectors()
         )
+        connectors_by_key = {connector.connector_key: connector for connector in active_connectors}
+        if len(connectors_by_key) != len(active_connectors):
+            raise ValueError("Ingestion connector keys must be unique within a run.")
+
         sem = asyncio.Semaphore(self.concurrency)
-        summary = IngestionSummary()
+        summary = IngestionSummary(run_id=active_run_id)
         started_at = datetime.now(UTC)
+
+        existing_runs = {
+            board_run.connector_key: board_run
+            for board_run in self.db.scalars(
+                select(IngestionBoardRun).where(IngestionBoardRun.run_id == active_run_id)
+            ).all()
+        }
+        board_runs: dict[str, IngestionBoardRun] = {}
+        pending_connectors: list[BaseConnector] = []
+        processed_by_source: dict[str, int] = {}
+        for connector_key, connector in connectors_by_key.items():
+            board_run = existing_runs.get(connector_key)
+            if board_run is None:
+                board_run = IngestionBoardRun(
+                    run_id=active_run_id,
+                    connector_key=connector_key,
+                    source=connector.source_name,
+                    status="pending",
+                )
+                self.db.add(board_run)
+            board_runs[connector_key] = board_run
+
+            if board_run.status == "completed":
+                board_stats = self._stats_from_board_run(board_run)
+                summary.by_board[connector_key] = board_stats
+                source_stats = summary.by_source.setdefault(
+                    connector.source_name, SourceStats(source=connector.source_name)
+                )
+                self._add_stats(source_stats, board_stats)
+                processed_by_source[connector.source_name] = (
+                    processed_by_source.get(connector.source_name, 0)
+                    + board_stats.fetched_count
+                    - board_stats.skipped_limit
+                )
+                self._print_board_progress(connector_key, board_stats)
+                continue
+
+            board_run.source = connector.source_name
+            board_run.status = "running"
+            board_run.started_at = started_at
+            board_run.finished_at = None
+            board_run.fetched_count = 0
+            board_run.inserted_count = 0
+            board_run.updated_count = 0
+            board_run.skipped_count = 0
+            board_run.skipped_limit = 0
+            board_run.skipped_duplicate = 0
+            board_run.failed_count = 0
+            pending_connectors.append(connector)
+
+        self.db.commit()
+        llm_calls_used = (
+            self.db.scalar(
+                select(func.coalesce(func.sum(IngestionBoardRun.llm_calls_count), 0)).where(
+                    IngestionBoardRun.run_id == active_run_id
+                )
+            )
+            or 0
+        )
+        llm_call_limit = settings.llm_max_calls_per_run
+        if llm_limit is not None:
+            llm_call_limit = min(llm_call_limit, max(llm_limit, 0))
 
         owns_client = http_client is None
         client = http_client or httpx.AsyncClient(
@@ -283,18 +404,43 @@ class IngestionPipeline:
         try:
             tasks = [
                 self._fetch_connector(conn, client, sem)
-                for conn in active_connectors
+                for conn in pending_connectors
             ]
             fetched_batches = await asyncio.gather(*tasks)
+            llm_ready = bool(
+                use_llm
+                and self.extractor.llm_client
+                and self.extractor.llm_client.is_configured
+            )
 
-            collected_jobs: list[NormalizedJob] = []
-            processed_by_source: dict[str, int] = {}
-            for source_name, jobs, failed in fetched_batches:
+            for connector, jobs, failed in fetched_batches:
+                connector_key = connector.connector_key
+                source_name = connector.source_name
+                board_run = board_runs[connector_key]
+                board_stats = SourceStats(source=source_name, status="running")
+                summary.by_board[connector_key] = board_stats
                 stats = summary.by_source.setdefault(source_name, SourceStats(source=source_name))
+                stats.llm_calls_count += board_run.llm_calls_count
+                stats.llm_success_count += board_run.llm_success_count
+                stats.llm_fallback_count += board_run.llm_fallback_count
+                stats.llm_skipped_count += board_run.llm_skipped_count
+                board_stats.llm_calls_count = board_run.llm_calls_count
+                board_stats.llm_success_count = board_run.llm_success_count
+                board_stats.llm_fallback_count = board_run.llm_fallback_count
+                board_stats.llm_skipped_count = board_run.llm_skipped_count
+
                 if failed:
                     stats.failed_count += 1
+                    board_stats.failed_count += 1
+                    board_stats.status = "failed"
+                    board_run.status = "failed"
+                    board_run.failed_count = 1
+                    self.db.commit()
+                    self._print_board_progress(connector_key, board_stats)
                     continue
+
                 stats.fetched_count += len(jobs)
+                board_stats.fetched_count += len(jobs)
                 if limit is None or limit < 0:
                     source_jobs = jobs
                 else:
@@ -303,66 +449,87 @@ class IngestionPipeline:
                     limit_skipped = len(jobs) - len(source_jobs)
                     stats.skipped_limit += limit_skipped
                     stats.skipped_count += limit_skipped
+                    board_stats.skipped_limit += limit_skipped
+                    board_stats.skipped_count += limit_skipped
                 processed_by_source[source_name] = (
                     processed_by_source.get(source_name, 0) + len(source_jobs)
                 )
-                collected_jobs.extend(source_jobs)
 
-            llm_calls_used = 0
-            llm_ready = bool(
-                use_llm and self.extractor.llm_client and self.extractor.llm_client.is_configured
-            )
-            for idx, job_data in enumerate(collected_jobs, start=1):
-                stats = summary.by_source.setdefault(
-                    job_data.source, SourceStats(source=job_data.source)
-                )
-                allow_llm = llm_ready and (llm_limit is None or llm_calls_used < llm_limit)
-                if allow_llm and smart_llm:
-                    rule_preview = self.extractor.rule_extractor.extract(
+                for idx, job_data in enumerate(source_jobs, start=1):
+                    allow_llm = llm_ready and llm_calls_used < llm_call_limit
+                    if allow_llm and smart_llm:
+                        rule_preview = self.extractor.rule_extractor.extract(
+                            title=job_data.title,
+                            description=job_data.description_raw,
+                            location=job_data.location,
+                        )
+                        rule_skill_count = len(rule_preview.required_skills) + len(
+                            rule_preview.nice_to_have_skills
+                        )
+                        is_priority_role = (
+                            job_data.domain == "ai_ml"
+                            or job_data.role_type in {"sde", "intern", "research"}
+                            or job_data.seniority in {"intern", "new_grad"}
+                        )
+                        allow_llm = rule_skill_count < 4 or is_priority_role
+
+                    if allow_llm:
+                        llm_calls_used += 1
+                        stats.llm_calls_count += 1
+                        board_run.llm_calls_count += 1
+                        board_stats.llm_calls_count += 1
+                        self.db.commit()
+
+                    extraction = await self.extractor.extract(
                         title=job_data.title,
                         description=job_data.description_raw,
                         location=job_data.location,
+                        use_llm=allow_llm,
+                        http_client=client,
                     )
-                    rule_skill_count = len(rule_preview.required_skills) + len(
-                        rule_preview.nice_to_have_skills
-                    )
-                    is_priority_role = (
-                        job_data.role_type in {"intern", "research"}
-                        or (
-                            job_data.seniority in {"intern", "new_grad"}
-                            and job_data.domain in {"ai_ml", "data", "backend"}
-                        )
-                    )
-                    allow_llm = rule_skill_count < 4 or is_priority_role
+                    if extraction.llm_status == "success":
+                        stats.llm_success_count += 1
+                        board_stats.llm_success_count += 1
+                        board_run.llm_success_count += 1
+                    elif extraction.llm_status == "fallback":
+                        stats.llm_fallback_count += 1
+                        board_stats.llm_fallback_count += 1
+                        board_run.llm_fallback_count += 1
+                    else:
+                        stats.llm_skipped_count += 1
+                        board_stats.llm_skipped_count += 1
+                        board_run.llm_skipped_count += 1
 
-                extraction = await self.extractor.extract(
-                    title=job_data.title,
-                    description=job_data.description_raw,
-                    location=job_data.location,
-                    use_llm=allow_llm,
-                    http_client=client,
-                )
-                if extraction.llm_status == "success":
-                    llm_calls_used += 1
-                    stats.llm_success_count += 1
-                elif extraction.llm_status == "fallback":
-                    llm_calls_used += 1
-                    stats.llm_fallback_count += 1
-                else:
-                    stats.llm_skipped_count += 1
+                    _, status = upsert_job_with_skills(self.db, job_data, extraction)
+                    if status == "inserted":
+                        stats.inserted_count += 1
+                        board_stats.inserted_count += 1
+                    elif status == "updated":
+                        stats.updated_count += 1
+                        board_stats.updated_count += 1
+                    else:
+                        stats.duplicate_count += 1
+                        stats.skipped_duplicate += 1
+                        stats.skipped_count += 1
+                        board_stats.duplicate_count += 1
+                        board_stats.skipped_duplicate += 1
+                        board_stats.skipped_count += 1
 
-                _, status = upsert_job_with_skills(self.db, job_data, extraction)
-                if status == "inserted":
-                    stats.inserted_count += 1
-                elif status == "updated":
-                    stats.updated_count += 1
-                else:
-                    stats.duplicate_count += 1
-                    stats.skipped_duplicate += 1
-                    stats.skipped_count += 1
+                    if idx % 200 == 0:
+                        self.db.commit()
 
-                if idx % 200 == 0:
-                    self.db.commit()
+                board_stats.status = "completed"
+                board_run.status = "completed"
+                board_run.fetched_count = board_stats.fetched_count
+                board_run.inserted_count = board_stats.inserted_count
+                board_run.updated_count = board_stats.updated_count
+                board_run.skipped_count = board_stats.skipped_count
+                board_run.skipped_limit = board_stats.skipped_limit
+                board_run.skipped_duplicate = board_stats.skipped_duplicate
+                board_run.failed_count = board_stats.failed_count
+                board_run.finished_at = datetime.now(UTC)
+                self.db.commit()
+                self._print_board_progress(connector_key, board_stats)
 
             finished_at = datetime.now(UTC)
             for source_name, stats in summary.by_source.items():

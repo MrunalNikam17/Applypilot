@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
 import respx
 
+from app.ingestion.base import fetch_json_with_backoff
 from app.ingestion.connectors import (
     AdzunaConnector,
     AshbyConnector,
@@ -141,3 +143,46 @@ async def test_remotive_connector_normalizes_remote_jobs() -> None:
     assert job.remote_type == "remote"
     assert job.role_type == "sde"
     assert job.domain == "fullstack"
+
+
+@pytest.mark.asyncio
+async def test_remotive_default_categories_query_all_tech_categories() -> None:
+    connector = RemotiveConnector()
+    payload = {"jobs": [{"id": 1, "title": "Software Engineer"}]}
+
+    with respx.mock(assert_all_called=True) as mock:
+        route = mock.get("https://remotive.com/api/remote-jobs").mock(
+            return_value=httpx.Response(200, json=payload)
+        )
+        async with httpx.AsyncClient() as client:
+            jobs = await connector.fetch_raw(client)
+
+    assert [call.request.url.params["category"] for call in route.calls] == [
+        "software-dev",
+        "data",
+        "devops",
+        "ai-ml",
+    ]
+    assert len(jobs) == 1
+
+
+@pytest.mark.asyncio
+async def test_connector_fetch_retries_network_errors_with_exponential_backoff() -> None:
+    with respx.mock(assert_all_called=True) as mock:
+        route = mock.get("https://example.com/jobs")
+        route.side_effect = [
+            httpx.ConnectError("temporary network outage"),
+            httpx.ConnectError("temporary network outage"),
+            httpx.Response(200, json={"jobs": []}),
+        ]
+        with patch("app.ingestion.base.asyncio.sleep", new_callable=AsyncMock) as sleep:
+            async with httpx.AsyncClient() as client:
+                response = await fetch_json_with_backoff(
+                    client, "https://example.com/jobs", max_retries=3
+                )
+
+    delays = [call.args[0] for call in sleep.await_args_list]
+    assert response == {"jobs": []}
+    assert route.call_count == 3
+    assert len(delays) == 2
+    assert delays[1] > delays[0]

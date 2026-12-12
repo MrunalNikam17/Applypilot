@@ -40,7 +40,7 @@ class RemotiveConnector(BaseConnector):
         *,
         filter_tech_roles: bool = True,
     ) -> None:
-        self.categories = categories or ["software-dev", "data", "devops-sysadmin"]
+        self.categories = categories or ["software-dev", "data", "devops", "ai-ml"]
         self.filter_tech_roles = filter_tech_roles
 
     async def fetch_raw(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:

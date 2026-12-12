@@ -46,6 +46,10 @@ class GreenhouseConnector(BaseConnector):
         self.filter_tech_roles = filter_tech_roles
 
     @property
+    def connector_key(self) -> str:
+        return f"{self.source_name}:{self.board_token}"
+
+    @property
     def endpoint_url(self) -> str:
         return f"https://boards-api.greenhouse.io/v1/boards/{self.board_token}/jobs"
 

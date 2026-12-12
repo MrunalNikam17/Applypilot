@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import sys
 from pathlib import Path
+from uuid import uuid4
 
 from redis import Redis
 
@@ -34,6 +35,8 @@ def _get_redis(url: str) -> Redis | None:
 async def _run(args: argparse.Namespace) -> None:
     settings = get_settings()
     configure_logging(settings.ingest_log_level)
+    run_id = args.resume_run or str(uuid4())
+    print(f"Ingestion run ID: {run_id}")
 
     redis_client = _get_redis(settings.redis_url)
     normalizer = SkillNormalizer.from_yaml()
@@ -52,9 +55,11 @@ async def _run(args: argparse.Namespace) -> None:
             use_llm=(not args.no_llm) and settings.llm_enable_extraction,
             llm_limit=args.llm_limit,
             smart_llm=args.llm_smart,
+            run_id=run_id,
         )
 
     print("\n=== Ingestion Summary ===")
+    print(f"Run ID: {summary.run_id}")
     print(
         f"{'Source':14s} | {'Fetched':>8s} | {'Inserted':>8s} | "
         f"{'Updated':>8s} | {'Skip-limit':>10s} | {'Skip-dupe':>9s} | {'Failed':>6s}"
@@ -77,6 +82,14 @@ async def _run(args: argparse.Namespace) -> None:
         f"{summary.total_llm_fallback} fell back (rate-limit/error), "
         f"{summary.total_llm_skipped} skipped (rule-only)"
     )
+    print("\nBoard progress:")
+    for board, stats in sorted(summary.by_board.items()):
+        print(
+            f"  {board:32s} | fetched={stats.fetched_count:5d} "
+            f"inserted={stats.inserted_count:5d} updated={stats.updated_count:5d} "
+            f"skipped={stats.skipped_count:5d} failed={stats.failed_count:3d} "
+            f"status={stats.status}"
+        )
 
 
 def main() -> None:
@@ -96,7 +109,8 @@ def main() -> None:
     parser.add_argument(
         "--llm-smart",
         action="store_true",
-        help="Run LLM extraction only on weak rule extractions or intern/new-grad/research roles",
+        default=True,
+        help="(Default) Run LLM extraction only on weak rule extractions or priority roles",
     )
     parser.add_argument(
         "--no-llm",
@@ -107,6 +121,11 @@ def main() -> None:
         "--include-all-roles",
         action="store_true",
         help="Ingest non-tech roles as well instead of filtering to tech/AI/data/intern roles",
+    )
+    parser.add_argument(
+        "--resume-run",
+        default=None,
+        help="Resume a previous ingestion run ID, skipping boards already completed in it",
     )
     args = parser.parse_args()
     asyncio.run(_run(args))

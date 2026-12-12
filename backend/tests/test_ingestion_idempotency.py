@@ -99,6 +99,8 @@ async def test_ingestion_is_idempotent_on_repeated_runs() -> None:
             "content": "<p>Build data systems with Python and SQL.</p>",
         }
     )
+    lev_payload[0]["categories"]["location"] = "London"
+    lev_payload[0]["workplaceType"] = "onsite"
     lev_payload[1].update(
         {
             "text": "Data Engineer",
@@ -114,7 +116,7 @@ async def test_ingestion_is_idempotent_on_repeated_runs() -> None:
             "max_exp": 1,
             "role_type": "intern",
             "location": "Bengaluru, India",
-            "remote_type": "hybrid",
+            "remote_type": "unknown",
         }
     )
 
@@ -196,8 +198,126 @@ async def test_ingestion_is_idempotent_on_repeated_runs() -> None:
         assert report["pct_with_llm_skills"] == 100.0
         assert report["tech_jobs"] == 2
         assert report["pct_tech_jobs"] == 100.0
+        assert report["tech_india_jobs"] == 1
+        assert report["tech_remote_jobs"] == 0
+        assert report["tech_global_only_jobs"] == 1
+        assert report["tech_seniority_distribution"] == {"intern": 1, "senior": 1}
         assert report["total_skipped_limit_logged"] == 4
         assert report["total_skipped_duplicate_logged"] == 0
+
+
+@pytest.mark.asyncio
+async def test_resume_run_skips_a_completed_board() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    normalizer = SkillNormalizer.from_yaml()
+    extractor = HybridJDExtractor(normalizer=normalizer)
+    connector = GreenhouseConnector("resume-acme", "Resume Acme")
+    payload = {
+        "jobs": [
+            {
+                "id": 71,
+                "title": "Software Engineer",
+                "absolute_url": "https://boards.greenhouse.io/resume-acme/jobs/71",
+                "location": {"name": "Remote"},
+                "departments": [{"name": "Engineering"}],
+                "content": "<p>Python and SQL.</p>",
+            }
+        ]
+    }
+
+    with Session(engine) as db:
+        pipeline = IngestionPipeline(db, normalizer=normalizer, extractor=extractor)
+        with respx.mock(assert_all_called=True) as mock:
+            route = mock.get(
+                "https://boards-api.greenhouse.io/v1/boards/resume-acme/jobs"
+            ).mock(return_value=httpx.Response(200, json=payload))
+            first = await pipeline.run(
+                [connector], use_llm=False, run_id="resume-test", seed_taxonomy=False
+            )
+            second = await pipeline.run(
+                [connector], use_llm=False, run_id="resume-test", seed_taxonomy=False
+            )
+
+        assert first.total_inserted == 1
+        assert second.total_inserted == 1
+        assert second.by_board["greenhouse:resume-acme"].status == "completed"
+        assert route.call_count == 1
+        assert db.scalar(select(func.count(Job.id))) == 1
+
+
+@pytest.mark.asyncio
+async def test_smart_llm_calls_prioritize_ai_roles_within_run_limit() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    payload = {
+        "jobs": [
+            {
+                "id": 81,
+                "title": "Operations Specialist",
+                "absolute_url": "https://boards.greenhouse.io/smart-acme/jobs/81",
+                "location": {"name": "New York"},
+                "departments": [{"name": "Operations"}],
+                "content": "<p>Python, SQL, Docker, Kubernetes, and AWS required.</p>",
+            },
+            {
+                "id": 82,
+                "title": "AI Engineer",
+                "absolute_url": "https://boards.greenhouse.io/smart-acme/jobs/82",
+                "location": {"name": "New York"},
+                "departments": [{"name": "Engineering"}],
+                "content": "<p>Python, SQL, Docker, Kubernetes, and AWS required.</p>",
+            },
+        ]
+    }
+    llm_json = json.dumps(
+        {
+            "required_skills": ["python"],
+            "nice_to_have_skills": [],
+            "min_exp": None,
+            "max_exp": None,
+            "role_type": "sde",
+            "location": "New York",
+            "remote_type": "onsite",
+        }
+    )
+    normalizer = SkillNormalizer.from_yaml()
+    llm_client = LLMClient(
+        base_url="https://api.groq.com/openai/v1",
+        api_key="test-key",
+        default_model="llama-3.1-8b-instant",
+        max_retries=0,
+    )
+    extractor = HybridJDExtractor(normalizer=normalizer, llm_client=llm_client)
+    connector = GreenhouseConnector("smart-acme", "Smart Acme", filter_tech_roles=False)
+
+    with Session(engine) as db:
+        pipeline = IngestionPipeline(db, normalizer=normalizer, extractor=extractor)
+        with respx.mock(assert_all_called=True) as mock:
+            mock.get("https://boards-api.greenhouse.io/v1/boards/smart-acme/jobs").mock(
+                return_value=httpx.Response(200, json=payload)
+            )
+            llm_route = mock.post(
+                "https://api.groq.com/openai/v1/chat/completions"
+            ).mock(
+                return_value=httpx.Response(
+                    200,
+                    json={"choices": [{"message": {"content": llm_json}}]},
+                )
+            )
+            summary = await pipeline.run(
+                [connector],
+                use_llm=True,
+                llm_limit=1,
+                smart_llm=True,
+                run_id="smart-limit-test",
+                seed_taxonomy=False,
+            )
+
+        assert summary.total_llm_success == 1
+        assert summary.total_llm_skipped == 1
+        assert summary.total_llm_calls == 1
+        assert llm_route.call_count == 1
 
 
 @pytest.mark.asyncio

@@ -37,6 +37,10 @@ class LeverConnector(BaseConnector):
         self.filter_tech_roles = filter_tech_roles
 
     @property
+    def connector_key(self) -> str:
+        return f"{self.source_name}:{self.board_slug}"
+
+    @property
     def endpoint_url(self) -> str:
         return f"https://api.lever.co/v0/postings/{self.board_slug}"
 
