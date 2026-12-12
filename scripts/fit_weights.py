@@ -11,7 +11,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+from scipy.optimize import minimize
 from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import StratifiedKFold, cross_val_score
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -75,6 +78,73 @@ def fit_component_weights(
         raise ValueError("Fitted coefficients contain no positive component weights.")
     weights = {component: value / total for component, value in positive.items()}
     return weights, coefficients, auc
+
+
+def _fit_nonnegative_l2(
+    features: list[list[float]],
+    labels: list[int],
+    *,
+    l2: float,
+) -> np.ndarray:
+    matrix = np.asarray(features, dtype=float)
+    target = np.asarray(labels, dtype=float)
+
+    def objective(parameters: np.ndarray) -> tuple[float, np.ndarray]:
+        coefficients = parameters[:-1]
+        logits = matrix @ coefficients + parameters[-1]
+        probabilities = 1.0 / (1.0 + np.exp(-np.clip(logits, -40.0, 40.0)))
+        loss = np.logaddexp(0.0, logits).mean() - np.mean(target * logits)
+        loss += 0.5 * l2 * float(coefficients @ coefficients)
+        gradient = np.empty_like(parameters)
+        gradient[:-1] = matrix.T @ (probabilities - target) / len(target) + l2 * coefficients
+        gradient[-1] = float(np.mean(probabilities - target))
+        return float(loss), gradient
+
+    result = minimize(
+        objective,
+        np.zeros(matrix.shape[1] + 1),
+        method="L-BFGS-B",
+        jac=True,
+        bounds=[(0.0, None)] * matrix.shape[1] + [(None, None)],
+    )
+    if not result.success:
+        raise RuntimeError(f"Constrained weight fitting failed: {result.message}")
+    coefficients = np.maximum(result.x[:-1], 0.0)
+    total = float(coefficients.sum())
+    if total <= 0.0:
+        raise RuntimeError("Constrained fitting produced no positive component weights.")
+    return coefficients / total
+
+
+def fit_regularized_component_weights(
+    samples: Sequence[tuple[Mapping[str, Any], int]],
+    *,
+    l2: float = 1.0,
+) -> tuple[dict[str, float], float]:
+    """Fit nonnegative L2-regularized weights and report stratified CV ROC AUC."""
+    if len(samples) < MINIMUM_LABELS:
+        raise ValueError(f"At least {MINIMUM_LABELS} labeled matches are required.")
+    if l2 <= 0.0:
+        raise ValueError("L2 strength must be positive.")
+    features, labels = _feature_matrix(samples)
+    counts = Counter(labels)
+    if len(counts) != 2 or min(counts.values()) < 2:
+        raise ValueError("Cross-validated AUC requires at least two labels in each class.")
+    folds = min(5, min(counts.values()))
+    cv = StratifiedKFold(n_splits=folds, shuffle=True, random_state=42)
+    predictions = [0.0] * len(labels)
+    for train_indices, test_indices in cv.split(features, labels):
+        train_x = [features[index] for index in train_indices]
+        train_y = [labels[index] for index in train_indices]
+        weights = _fit_nonnegative_l2(train_x, train_y, l2=l2)
+        for index in test_indices:
+            predictions[index] = float(np.dot(features[index], weights))
+    auc = float(roc_auc_score(labels, predictions))
+    weights = _fit_nonnegative_l2(features, labels, l2=l2)
+    return (
+        {name: float(value) for name, value in zip(COMPONENTS, weights, strict=True)},
+        auc,
+    )
 
 
 def _next_version(directory: Path) -> tuple[str, Path]:

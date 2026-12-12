@@ -72,14 +72,47 @@ def ndcg_at_k(labels: Sequence[int], scores: Sequence[float], k: int = 10) -> fl
     return dcg / idcg if idcg else 0.0
 
 
-def precision_at_k(labels: Sequence[int], scores: Sequence[float], k: int = 5) -> float:
-    """Return precision with relevance >= 1 as the binary-positive threshold."""
+def precision_at_k(
+    labels: Sequence[int],
+    scores: Sequence[float],
+    k: int = 5,
+    *,
+    positive_label: int = 1,
+) -> float:
+    """Return precision using >= positive_label as the binary-positive threshold."""
     if len(labels) != len(scores) or not labels:
         raise ValueError("Labels and scores must have the same nonzero length.")
     if k < 1:
         raise ValueError("k must be positive.")
+    if positive_label not in {1, 2}:
+        raise ValueError("positive_label must be 1 (relevance >= 1) or 2 (relevance == 2).")
     order = sorted(range(len(scores)), key=lambda index: (-scores[index], index))[:k]
-    return sum(labels[index] >= 1 for index in order) / len(order)
+    return sum(labels[index] >= positive_label for index in order) / len(order)
+
+
+def auc_binary(
+    labels: Sequence[int],
+    scores: Sequence[float],
+    *,
+    positive_label: int = 1,
+) -> float:
+    """Compute binary ROC AUC with average-rank ties; all-one-class samples return 0.5."""
+    if len(labels) != len(scores) or not labels:
+        raise ValueError("Labels and scores must have the same nonzero length.")
+    if positive_label not in {1, 2}:
+        raise ValueError("positive_label must be 1 (relevance >= 1) or 2 (relevance == 2).")
+    binary = [label >= positive_label for label in labels]
+    positives = sum(binary)
+    negatives = len(binary) - positives
+    if positives == 0 or negatives == 0:
+        return 0.5
+    ranks = _rankdata(scores)
+    positive_rank_sum = sum(
+        rank
+        for rank, is_positive in zip(ranks, binary, strict=True)
+        if is_positive
+    )
+    return (positive_rank_sum - positives * (positives + 1) / 2) / (positives * negatives)
 
 
 def spearman_correlation(labels: Sequence[int], scores: Sequence[float]) -> float:

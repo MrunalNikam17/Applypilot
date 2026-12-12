@@ -92,9 +92,10 @@ Revalidated explanations: 100; validator rejection rate: 100.0%; share mentionin
 
 | Path | Queries/candidates | p50 ms | p95 ms | Batch total ms |
 |---|---:|---:|---:|---:|
-| Search | 100 | 122.20 | 171.20 | - |
-| Match compute (single-job DB + deterministic scoring) | 100 | 2.6194 | 3.5545 | - |
-| Cross-encoder batch inference | 20 | - | - | 12998.45 |
+| Search | 100 | 186.39 | 243.77 | - |
+| Match compute (single-job DB + deterministic scoring) | 100 | 3.1093 | 4.0383 | - |
+| Cross-encoder model load | - | - | - | 9677.39 |
+| Cross-encoder warm batch inference | 20 | - | - | 17147.77 |
 
 ## Skill-extraction annotation status
 
@@ -109,10 +110,133 @@ Second-pass labels are pending. Run `python scripts/relabel_check.py` to serve 2
 previously labeled jobs without exposing the original answers; the script reports
 agreement and Cohen's kappa after the second labels are entered.
 
-## Limitations
+## Phase 3.5 scoring-quality diagnostics
 
-- Label count: 100 (minimum reached, but uncertainty remains substantial).
-- Single labeler; no inter-annotator reliability estimate is available.
-- Score-aware stratified sampling makes metrics sample-conditional.
-- Bootstrap intervals do not correct sampling bias.
-- Relevance >= 1 defines positives for AUC and Precision@5; nDCG uses graded labels.
+Component-only AUC uses relevance >= 1 as positive; intervals are paired percentile bootstrap 95% CIs.
+
+| Component | AUC [95% CI] | Spearman [95% CI] | Null |
+|---|---:|---:|---:|
+| required_skill_coverage | 0.682 [0.546, 0.790] | 0.162 [-0.033, 0.350] | 11.0% |
+| nice_to_have_coverage | 0.509 [0.300, 0.679] | -0.073 [-0.442, 0.302] | 78.0% |
+| semantic_fit | 0.523 [0.391, 0.635] | 0.113 [-0.064, 0.300] | 0.0% |
+| level_fit | 0.560 [0.429, 0.681] | 0.107 [-0.075, 0.297] | 0.0% |
+| location_fit | 0.608 [0.506, 0.703] | 0.331 [0.162, 0.489] | 0.0% |
+
+### Strict relevance thresholds
+
+AUC positives are relevance >= 1 or label == 2, respectively.
+
+| Model | Precision@5 >=1 | Precision@5 ==2 | AUC >=1 | AUC ==2 |
+|---|---:|---:|---:|---:|
+| Keyword-only (BM25) | 1.000 | 0.200 | 0.647 | 0.520 |
+| Dense-only | 1.000 | 0.400 | 0.536 | 0.584 |
+| Hybrid RRF | 1.000 | 0.600 | 0.619 | 0.562 |
+| Hybrid + cross-encoder | 0.800 | 0.000 | 0.649 | 0.577 |
+| Full component score (default weights) | 0.800 | 0.400 | 0.671 | 0.593 |
+| Full component score (learned weights, OOF) | 1.000 | 0.600 | 0.614 | 0.724 |
+
+### Paired learned-weight deltas
+
+Intervals are bootstrap 95% CIs for learned OOF score minus the comparator; a CI containing zero is not distinguishable at this uncertainty level.
+
+| Comparison | nDCG@10 delta [95% CI] | Spearman delta [95% CI] |
+|---|---:|---:|
+| Learned vs Keyword-only (BM25) | [-0.137, 0.396] (within CI) | [-0.116, 0.426] (within CI) |
+| Learned vs Hybrid RRF | [-0.216, 0.370] (within CI) | [-0.115, 0.399] (within CI) |
+
+### Weight stability and regularization
+
+Unregularized weights use 200 class-stratified bootstrap resamples; intervals are percentile 95% CIs.
+Nonnegative L2 (strength=1.0) stratified 5-fold CV AUC: **0.637**.
+
+| Component | Bootstrap mean | 95% interval | L2 nonnegative weight |
+|---|---:|---:|---:|
+| required_skill_coverage | 0.2749 | [0.0000, 0.5016] | 0.2001 |
+| nice_to_have_coverage | 0.0611 | [0.0000, 0.1874] | 0.0460 |
+| semantic_fit | 0.0726 | [0.0000, 0.2698] | 0.0744 |
+| level_fit | 0.2582 | [0.0000, 0.5571] | 0.2205 |
+| location_fit | 0.3333 | [0.1011, 0.5540] | 0.4590 |
+
+### Skill-match and UI calibration
+
+Skill match is the normalized weighted mean of required-skill coverage, nice-to-have coverage, and semantic fit (default component weights 0.45/0.25/0.15). Eligibility is the normalized weighted mean of level fit and location fit (0.10/0.05). Proposed final ranking score: `(0.85 × skill_match + 0.15 × eligibility)` when both groups are present; if one group is unavailable, renormalize over the available group.
+
+Skill-match-only metrics: nDCG@10=0.368, Precision@5=0.400, Spearman=0.147, AUC(>=1)=0.628, AUC(==2)=0.529.
+UI recommendation: badge the calibrated skill_match, not eligibility or the composite ranking score; eligibility affects ordering separately.
+Calibration uses cross-fitted isotonic regression on out-of-fold skill scores; the displayed 0-100 value is expected relevance divided by 2 and scaled to percent.
+Frozen full-sample mapping breakpoints (`skill_match` -> badge): 0.023->0.0, 0.029->39.5, 0.121->39.5, 0.125->40.0, 0.206->40.0, 0.209->50.0, 0.234->50.0, 0.237->60.0, 0.268->60.0, 0.271->60.3, 0.670->60.3
+
+| Calibrated skill-match band | Jobs | Mean badge | Mean label | % label 2 |
+|---|---:|---:|---:|---:|
+| 0-20 | 0 | 0.00 | 0.000 | 0.0% |
+| 20-40 | 21 | 37.40 | 1.000 | 28.6% |
+| 40-60 | 45 | 48.36 | 1.000 | 33.3% |
+| 60-80 | 33 | 62.04 | 1.030 | 24.2% |
+| 80-100 | 1 | 100.00 | 0.000 | 0.0% |
+
+This mapping is fitted from only 100 labels; its uncertainty is wide and it is sample-conditional, not a population probability.
+
+### Target-domain filter audit
+
+Outside default target domains: label 2 jobs **14 / 29**; label >= 1 jobs **36 / 71**.
+A safer future rule is to retain software-engineering/SWE-titled jobs classified `other` (while continuing to exclude explicit security, DevOps, mobile, and hardware roles).
+Seeded random sample of removed TECH jobs with domain `other` (up to 30 titles):
+
+- Data Science Manager, Risk
+- Forward Deployed Software Engineer, Internship
+- Forward Deployed Software Engineer, Internship - France
+- Forward Deployed Software Engineer, Internship - US Government
+- Forward Deployed Software Engineer, Internship - Warp Speed
+- Principal Software Engineer - Vector Search - Elasticsearch
+- Senior Software Engineer, Business Map
+- Senior Software Engineer, Growth
+- Senior Software Engineer, Linux Kernel
+- Senior Software Engineer, Telematics
+- Senior Software Engineer, W&B Agent - W&B
+- Senior Staff / Principal Software Engineer - Freeway Autonomy
+- Senior Staff Software Development Engineer (C / Networking / Dataplane)
+- Senior/Staff Software Engineer - Ride and Fleet Services
+- Senior/Staff Software Engineer, Core Connectivity
+- Software Engineer, Agents
+- Software Engineer, Early Career (SF)
+- Software Engineer, Internship
+- Software Engineer, New Grad - Defense
+- Software Engineer, Research Tools
+- Specialist Solutions Architect (Data Warehousing)
+- Staff Software Engineer
+- Staff Software Engineer - Okta Identity Governance
+- Staff Software Engineer, Banking
+- Staff Software Engineer, Chassis
+- Staff Software Engineer, Code Forge
+- Staff Software Engineer, Contractors Product Team
+- Staff Software Engineer, Internal Products
+- Staff+ Software Engineer, Access Programs
+- Staff+ Software Engineer, Consumer
+
+### Explanation validator audit
+
+Stored sample: 100; LLM-generated identifiable: 0; template fallback identifiable: 0; blank legacy values: 100; provenance unknown for 100 saved values.
+Validator rejection rate: 100.0%; ungrounded-skill share among identifiable LLM-generated explanations: N/A (none stored with identifiable provenance).
+Five rejected records (all stored text is empty; issue is zero sentences):
+
+| Job ID | Title | Stored explanation | Rejection reason |
+|---:|---|---|---|
+| 81 | Frontend Chip Design Engineer | `[empty]` | Explanation must contain 2 or 3 sentences. |
+| 83 | Hardware Systems Engineer, Signal Integrity | `[empty]` | Explanation must contain 2 or 3 sentences. |
+| 139 | Forward Deployed Software Engineer | `[empty]` | Explanation must contain 2 or 3 sentences. |
+| 275 | Applied AI Engineer | `[empty]` | Explanation must contain 2 or 3 sentences. |
+| 304 | Senior React Full-stack Developer | `[empty]` | Explanation must contain 2 or 3 sentences. |
+
+### Frozen holdout
+
+A reproducible 40-job sample of new unlabeled TECH postings is stored only in `frozen_test_labels` (separate from the training `labels` table); it oversamples India and entry-level jobs. Label with `python scripts/label_tool.py --frozen`, then run `python scripts/evaluate.py --frozen-only` for holdout-only metrics.
+Do not fit weights, tune thresholds, or make model choices using these labels. `scripts/fit_weights.py` reads only the training `labels` table.
+Frozen holdout metrics are pending the user's independent labels.
+
+### Limitations
+
+- Label count: 100; one labeler; no inter-annotator estimate.
+- Labels are a stratified, score-aware sample; all reported metrics and the isotonic badge mapping are conditional on that sample.
+- Bootstrap intervals quantify resampling uncertainty only, not selection bias.
+- The 100 saved explanation fields are blank and no provenance column exists, so LLM/template counts and LLM-only faithfulness cannot be inferred.
+- Calibration and component estimates are especially uncertain with 100 labels.

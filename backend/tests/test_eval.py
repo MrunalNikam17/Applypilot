@@ -7,6 +7,7 @@ import pytest
 from app.eval.extraction_metrics import field_metrics
 from app.eval.label_quality import label_agreement
 from app.eval.metrics import (
+    auc_binary,
     bootstrap_confidence_intervals,
     calibration_table,
     ndcg_at_k,
@@ -30,6 +31,20 @@ def test_ndcg_returns_zero_when_no_positive_relevance() -> None:
 
 def test_precision_at_five_uses_relevance_at_least_one() -> None:
     assert precision_at_k([1, 0, 2, 0, 1, 2], [6, 5, 4, 3, 2, 1]) == pytest.approx(0.6)
+
+
+def test_precision_at_five_can_require_strong_relevance() -> None:
+    assert precision_at_k(
+        [1, 0, 2, 0, 1, 2],
+        [6, 5, 4, 3, 2, 1],
+        positive_label=2,
+    ) == pytest.approx(0.2)
+
+
+def test_auc_matches_hand_calculated_order_and_ties() -> None:
+    assert auc_binary([0, 1, 0, 1], [1.0, 3.0, 2.0, 4.0]) == pytest.approx(1.0)
+    assert auc_binary([0, 1], [1.0, 1.0]) == pytest.approx(0.5)
+    assert auc_binary([0, 2, 1], [1.0, 3.0, 2.0], positive_label=2) == pytest.approx(1.0)
 
 
 def test_spearman_perfect_and_inverse_orderings() -> None:

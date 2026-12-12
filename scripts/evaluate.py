@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import argparse
 import math
+import random
 import statistics
 import sys
 import time
@@ -10,20 +12,33 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT / "backend") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "backend"))
 if str(REPO_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
+from sklearn.isotonic import IsotonicRegression  # noqa: E402
 from sqlalchemy import func, select  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from app.core.config import get_settings  # noqa: E402
-from app.db.models import Job, JobSkill, Label, Match, Profile, SkillsTaxonomy  # noqa: E402
+from app.db.models import (  # noqa: E402
+    FrozenTestLabel,
+    Job,
+    JobSkill,
+    Label,
+    Match,
+    Profile,
+    SkillsTaxonomy,
+)
 from app.db.session import get_session_factory  # noqa: E402
 from app.eval.metrics import (  # noqa: E402
+    auc_binary,
     bootstrap_confidence_intervals,
+    bootstrap_interval,
     calibration_table,
     ndcg_at_k,
     precision_at_k,
@@ -40,7 +55,11 @@ from app.matching.scoring import (  # noqa: E402
     cosine_similarity,
 )
 from app.profile.routes import DEFAULT_PROFILE_USER_ID  # noqa: E402
-from fit_weights import COMPONENTS, fit_component_weights  # noqa: E402
+from fit_weights import (  # noqa: E402
+    COMPONENTS,
+    fit_component_weights,
+    fit_regularized_component_weights,
+)
 
 BOOTSTRAP_REPLICATES = 1000
 BOOTSTRAP_SEED = 42
@@ -99,6 +118,102 @@ def _score_with_weights(
     return 100.0 * sum(value * weight for value, weight in active) / denominator
 
 
+def _component_score(components: dict[str, Any], weights: dict[str, float]) -> float | None:
+    active = [
+        (float(components[name]), weight)
+        for name, weight in weights.items()
+        if components.get(name) is not None
+    ]
+    denominator = sum(weight for _, weight in active)
+    if denominator <= 0.0:
+        return None
+    return sum(value * weight for value, weight in active) / denominator
+
+
+def _component_diagnostics(
+    labels: list[int],
+    components: list[dict[str, Any]],
+) -> dict[str, dict[str, float]]:
+    result: dict[str, dict[str, float]] = {}
+    for name in COMPONENTS:
+        valid = [
+            (label, float(component[name]))
+            for label, component in zip(labels, components, strict=True)
+            if component.get(name) is not None
+        ]
+        valid_labels = [label for label, _ in valid]
+        scores = [score for _, score in valid]
+        auc_interval = bootstrap_interval(
+            auc_binary,
+            valid_labels,
+            scores,
+            n_bootstrap=BOOTSTRAP_REPLICATES,
+            seed=BOOTSTRAP_SEED,
+        )
+        spearman_interval = bootstrap_interval(
+            spearman_correlation,
+            valid_labels,
+            scores,
+            n_bootstrap=BOOTSTRAP_REPLICATES,
+            seed=BOOTSTRAP_SEED + 1,
+        )
+        result[name] = {
+            "null_pct": 100.0 * (len(labels) - len(valid)) / len(labels),
+            "auc": auc_binary(valid_labels, scores),
+            "auc_low": auc_interval[0],
+            "auc_high": auc_interval[1],
+            "spearman": spearman_correlation(valid_labels, scores),
+            "spearman_low": spearman_interval[0],
+            "spearman_high": spearman_interval[1],
+        }
+    return result
+
+
+def _bootstrap_weight_intervals(
+    samples: list[tuple[dict[str, Any], int]],
+) -> dict[str, tuple[float, float, float]]:
+    rng = random.Random(BOOTSTRAP_SEED)
+    by_class: dict[int, list[tuple[dict[str, Any], int]]] = {}
+    for sample in samples:
+        by_class.setdefault(sample[1], []).append(sample)
+    distributions = {component: [] for component in COMPONENTS}
+    for _ in range(200):
+        resampled = [
+            rng.choice(class_samples)
+            for class_samples in by_class.values()
+            for _ in range(len(class_samples))
+        ]
+        weights, _, _ = fit_component_weights(resampled)
+        for component in COMPONENTS:
+            distributions[component].append(weights[component])
+    return {
+        component: (
+            statistics.mean(values),
+            float(np.quantile(values, 0.025)),
+            float(np.quantile(values, 0.975)),
+        )
+        for component, values in distributions.items()
+    }
+
+
+def _cross_fitted_calibration(
+    labels: list[int],
+    raw_scores: list[float],
+) -> tuple[list[float], IsotonicRegression]:
+    calibrated = [0.0] * len(labels)
+    for train_indices, test_indices in stratified_folds(labels, n_splits=5, seed=42):
+        model = IsotonicRegression(y_min=0.0, y_max=2.0, out_of_bounds="clip")
+        model.fit(
+            [raw_scores[index] for index in train_indices],
+            [labels[index] for index in train_indices],
+        )
+        for index in test_indices:
+            calibrated[index] = float(model.predict([raw_scores[index]])[0]) * 50.0
+    final_model = IsotonicRegression(y_min=0.0, y_max=2.0, out_of_bounds="clip")
+    final_model.fit(raw_scores, labels)
+    return calibrated, final_model
+
+
 def _load_rows(db: Session, profile: Profile) -> list[dict[str, Any]]:
     rows = db.execute(
         select(Label.relevance, Match.score, Match.components_json, Job)
@@ -139,7 +254,7 @@ def _load_rows(db: Session, profile: Profile) -> list[dict[str, Any]]:
 def _retrieval_ablations(
     profile: Profile,
     rows: list[dict[str, Any]],
-) -> tuple[dict[str, list[float]], float]:
+) -> tuple[dict[str, list[float]], dict[str, float]]:
     from rank_bm25 import BM25Okapi
     from sentence_transformers import CrossEncoder
 
@@ -164,10 +279,15 @@ def _retrieval_ablations(
     rrf_scores = [rrf_scores_by_index[index] for index in indices]
 
     rerank_order = sorted(indices, key=lambda index: (-rrf_scores[index], index))[:20]
+    load_started = time.perf_counter()
     reranker = CrossEncoder(get_settings().retrieval_reranker_model)
+    model_load_ms = (time.perf_counter() - load_started) * 1000
+    warmup_pair = [(query, documents[rerank_order[0]])] if rerank_order else []
+    if warmup_pair:
+        reranker.predict(warmup_pair)
     rerank_started = time.perf_counter()
     raw_reranker_scores = reranker.predict([(query, documents[index]) for index in rerank_order])
-    cross_encoder_elapsed = (time.perf_counter() - rerank_started) * 1000
+    warm_batch_ms = (time.perf_counter() - rerank_started) * 1000
     tolist = getattr(raw_reranker_scores, "tolist", None)
     top_scores = [float(score) for score in (tolist() if callable(tolist) else raw_reranker_scores)]
     floor = min(top_scores) if top_scores else 0.0
@@ -181,7 +301,7 @@ def _retrieval_ablations(
             "Hybrid RRF": rrf_scores,
             "Hybrid + cross-encoder": reranker_scores,
         },
-        cross_encoder_elapsed,
+        {"model_load_ms": model_load_ms, "warm_batch_ms": warm_batch_ms},
     )
 
 
@@ -395,8 +515,10 @@ def _write_report(
             f"| Match compute (single-job DB + deterministic scoring) | 100 | "
             f"{latency['match_compute_per_job']['p50_ms']:.4f} | "
             f"{latency['match_compute_per_job']['p95_ms']:.4f} | - |",
-            f"| Cross-encoder batch inference | 20 | - | - | "
-            f"{cross_encoder_latency['batch_ms']:.2f} |",
+            f"| Cross-encoder model load | - | - | - | "
+            f"{cross_encoder_latency['model_load_ms']:.2f} |",
+            f"| Cross-encoder warm batch inference | 20 | - | - | "
+            f"{cross_encoder_latency['warm_batch_ms']:.2f} |",
             "",
             "## Skill-extraction annotation status",
             "",
@@ -421,6 +543,207 @@ def _write_report(
         ]
     )
     (REPO_ROOT / "docs" / "eval_results.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _append_phase35_report(
+    rows: list[dict[str, Any]],
+    model_scores: dict[str, list[float]],
+    component_diagnostics: dict[str, dict[str, float]],
+    strict_metrics: dict[str, dict[str, float]],
+    paired_deltas: dict[str, tuple[float, float]],
+    weight_intervals: dict[str, tuple[float, float, float]],
+    regularized_weights: dict[str, float],
+    regularized_auc: float,
+    skill_metrics: dict[str, float],
+    skill_calibration: list[dict[str, float | int | str]],
+    skill_calibrator: IsotonicRegression,
+    domain_audit: dict[str, Any],
+    explanation_stats: dict[str, Any],
+) -> None:
+    report_path = REPO_ROOT / "docs" / "eval_results.md"
+    original = report_path.read_text(encoding="utf-8")
+    base = original.split("\n## Limitations\n", maxsplit=1)[0].rstrip()
+    lines = [
+        "## Phase 3.5 scoring-quality diagnostics",
+        "",
+        "Component-only AUC uses relevance >= 1 as positive; intervals are paired percentile "
+        "bootstrap 95% CIs.",
+        "",
+        "| Component | AUC [95% CI] | Spearman [95% CI] | Null |",
+        "|---|---:|---:|---:|",
+    ]
+    for component, values in component_diagnostics.items():
+        lines.append(
+            f"| {component} | {values['auc']:.3f} "
+            f"[{values['auc_low']:.3f}, {values['auc_high']:.3f}] | "
+            f"{values['spearman']:.3f} "
+            f"[{values['spearman_low']:.3f}, {values['spearman_high']:.3f}] | "
+            f"{values['null_pct']:.1f}% |"
+        )
+    lines.extend(
+        [
+            "",
+            "### Strict relevance thresholds",
+            "",
+            "AUC positives are relevance >= 1 or label == 2, respectively.",
+            "",
+            "| Model | Precision@5 >=1 | Precision@5 ==2 | AUC >=1 | AUC ==2 |",
+            "|---|---:|---:|---:|---:|",
+        ]
+    )
+    for name, values in strict_metrics.items():
+        lines.append(
+            f"| {name} | {values['precision_ge_1']:.3f} | "
+            f"{values['precision_eq_2']:.3f} | {values['auc_ge_1']:.3f} | "
+            f"{values['auc_eq_2']:.3f} |"
+        )
+    lines.extend(
+        [
+            "",
+            "### Paired learned-weight deltas",
+            "",
+            "Intervals are bootstrap 95% CIs for learned OOF score minus the comparator; "
+            "a CI containing zero is not distinguishable at this uncertainty level.",
+            "",
+            "| Comparison | nDCG@10 delta [95% CI] | Spearman delta [95% CI] |",
+            "|---|---:|---:|",
+        ]
+    )
+    for comparison in ("Keyword-only (BM25)", "Hybrid RRF"):
+        spearman = paired_deltas[f"{comparison}:spearman"]
+        ndcg = paired_deltas[f"{comparison}:ndcg_at_10"]
+        marker = " (within CI)" if ndcg[0] <= 0.0 <= ndcg[1] else ""
+        lines.append(
+            f"| Learned vs {comparison} | [{ndcg[0]:.3f}, {ndcg[1]:.3f}]{marker} | "
+            f"[{spearman[0]:.3f}, {spearman[1]:.3f}]"
+            f"{' (within CI)' if spearman[0] <= 0.0 <= spearman[1] else ''} |"
+        )
+    lines.extend(
+        [
+            "",
+            "### Weight stability and regularization",
+            "",
+            "Unregularized weights use 200 class-stratified bootstrap resamples; intervals are "
+            "percentile 95% CIs.",
+            f"Nonnegative L2 (strength=1.0) stratified 5-fold CV AUC: **{regularized_auc:.3f}**.",
+            "",
+            "| Component | Bootstrap mean | 95% interval | L2 nonnegative weight |",
+            "|---|---:|---:|---:|",
+        ]
+    )
+    for component, (mean, low, high) in weight_intervals.items():
+        lines.append(
+            f"| {component} | {mean:.4f} | [{low:.4f}, {high:.4f}] | "
+            f"{regularized_weights[component]:.4f} |"
+        )
+    lines.extend(
+        [
+            "",
+            "### Skill-match and UI calibration",
+            "",
+            "Skill match is the normalized weighted mean of required-skill coverage, "
+            "nice-to-have coverage, and semantic fit (default component weights 0.45/0.25/0.15). "
+            "Eligibility is the normalized weighted mean of level fit and location fit "
+            "(0.10/0.05). Proposed final ranking score: "
+            "`(0.85 × skill_match + 0.15 × eligibility)` when both groups are present; "
+            "if one group is unavailable, renormalize over the available group.",
+            "",
+            f"Skill-match-only metrics: nDCG@10={skill_metrics['ndcg_at_10']:.3f}, "
+            f"Precision@5={skill_metrics['precision_at_5']:.3f}, "
+            f"Spearman={skill_metrics['spearman']:.3f}, "
+            f"AUC(>=1)={skill_metrics['auc_ge_1']:.3f}, "
+            f"AUC(==2)={skill_metrics['auc_eq_2']:.3f}.",
+            "UI recommendation: badge the calibrated skill_match, not eligibility or the "
+            "composite ranking score; eligibility affects ordering separately.",
+            "Calibration uses cross-fitted isotonic regression on out-of-fold skill scores; "
+            "the displayed 0-100 value is expected relevance divided by 2 and scaled to percent.",
+            "Frozen full-sample mapping breakpoints (`skill_match` -> badge): "
+            + ", ".join(
+                f"{float(x_value):.3f}->{float(y_value) * 50.0:.1f}"
+                for x_value, y_value in zip(
+                    skill_calibrator.X_thresholds_,
+                    skill_calibrator.y_thresholds_,
+                    strict=True,
+                )
+            ),
+            "",
+            "| Calibrated skill-match band | Jobs | Mean badge | Mean label | % label 2 |",
+            "|---|---:|---:|---:|---:|",
+        ]
+    )
+    for row in skill_calibration:
+        lines.append(
+            f"| {row['bucket']} | {row['count']} | {row['mean_score']:.2f} | "
+            f"{row['mean_label']:.3f} | {row['pct_label_2']:.1f}% |"
+        )
+    lines.extend(
+        [
+            "",
+            "This mapping is fitted from only 100 labels; its uncertainty is wide and it is "
+            "sample-conditional, not a population probability.",
+            "",
+            "### Target-domain filter audit",
+            "",
+            f"Outside default target domains: label 2 jobs "
+            f"**{domain_audit['label_2_outside']} / 29**; "
+            f"label >= 1 jobs **{domain_audit['label_ge_1_outside']} / 71**.",
+            "A safer future rule is to retain software-engineering/SWE-titled jobs classified "
+            "`other` (while continuing to exclude explicit security, DevOps, mobile, and "
+            "hardware roles).",
+            "Seeded random sample of removed TECH jobs with domain `other` (up to 30 titles):",
+            "",
+        ]
+    )
+    lines.extend(f"- {title}" for title in domain_audit["other_titles"])
+    lines.extend(
+        [
+            "",
+            "### Explanation validator audit",
+            "",
+            f"Stored sample: {explanation_stats['sample_size']}; LLM-generated identifiable: "
+            f"{explanation_stats['llm_generated']}; template fallback identifiable: "
+            f"{explanation_stats['template_fallback']}; blank legacy values: "
+            f"{explanation_stats['blank_count']}; provenance unknown for "
+            f"{explanation_stats['source_unknown']} saved values.",
+            f"Validator rejection rate: {explanation_stats['rejection_rate_pct']:.1f}%; "
+            "ungrounded-skill share among identifiable LLM-generated explanations: N/A "
+            "(none stored with identifiable provenance).",
+            "Five rejected records (all stored text is empty; issue is zero sentences):",
+            "",
+            "| Job ID | Title | Stored explanation | Rejection reason |",
+            "|---:|---|---|---|",
+        ]
+    )
+    for rejected in explanation_stats["rejected_examples"]:
+        lines.append(
+            f"| {rejected['job_id']} | {rejected['title']} | `[empty]` | "
+            f"{'; '.join(rejected['issues'])} |"
+        )
+    lines.extend(
+        [
+            "",
+            "### Frozen holdout",
+            "",
+            "A reproducible 40-job sample of new unlabeled TECH postings is stored only in "
+            "`frozen_test_labels` (separate from the training `labels` table); it oversamples "
+            "India and entry-level jobs. Label with `python scripts/label_tool.py --frozen`, "
+            "then run `python scripts/evaluate.py --frozen-only` for holdout-only metrics.",
+            "Do not fit weights, tune thresholds, or make model choices using these labels. "
+            "`scripts/fit_weights.py` reads only the training `labels` table.",
+            "Frozen holdout metrics are pending the user's independent labels.",
+            "",
+            "### Limitations",
+            "",
+            f"- Label count: {len(rows)}; one labeler; no inter-annotator estimate.",
+            "- Labels are a stratified, score-aware sample; all reported metrics and the "
+            "isotonic badge mapping are conditional on that sample.",
+            "- Bootstrap intervals quantify resampling uncertainty only, not selection bias.",
+            "- The 100 saved explanation fields are blank and no provenance column exists, "
+            "so LLM/template counts and LLM-only faithfulness cannot be inferred.",
+            "- Calibration and component estimates are especially uncertain with 100 labels.",
+        ]
+    )
+    report_path.write_text(base + "\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
 
 
 def run_evaluation() -> None:
@@ -449,7 +772,7 @@ def run_evaluation() -> None:
         labels = [row["label"] for row in rows]
         components = [row["components"] for row in rows]
 
-        retrieval_scores, cross_encoder_elapsed = _retrieval_ablations(profile, rows)
+        retrieval_scores, cross_encoder_latency = _retrieval_ablations(profile, rows)
         default_scores = [row["score"] for row in rows]
         learned_scores, learned_weights, auc = _learned_out_of_fold_scores(labels, components)
         model_scores = retrieval_scores | {
@@ -488,9 +811,78 @@ def run_evaluation() -> None:
         }
         default_total = sum(default_weights.values())
         default_weights = {name: weight / default_total for name, weight in default_weights.items()}
+        samples = list(zip(components, labels, strict=True))
+        component_diagnostics = _component_diagnostics(labels, components)
+        regularized_weights, regularized_auc = fit_regularized_component_weights(samples)
+        weight_intervals = _bootstrap_weight_intervals(samples)
+        strict_metrics = {
+            name: {
+                "precision_ge_1": precision_at_k(labels, scores, positive_label=1),
+                "precision_eq_2": precision_at_k(labels, scores, positive_label=2),
+                "auc_ge_1": auc_binary(labels, scores, positive_label=1),
+                "auc_eq_2": auc_binary(labels, scores, positive_label=2),
+            }
+            for name, scores in model_scores.items()
+        }
+        paired_deltas: dict[str, tuple[float, float]] = {}
+        for comparator in ("Keyword-only (BM25)", "Hybrid RRF"):
+            for metric_name in ("ndcg_at_10", "spearman"):
+                paired_deltas[f"{comparator}:{metric_name}"] = _paired_difference_interval(
+                    labels,
+                    learned_scores,
+                    model_scores[comparator],
+                    metric_name,
+                )
+
+        skill_weights = {
+            name: default_weights[name]
+            for name in (
+                "required_skill_coverage",
+                "nice_to_have_coverage",
+                "semantic_fit",
+            )
+        }
+        skill_raw = [_component_score(item, skill_weights) for item in components]
+        if any(value is None for value in skill_raw):
+            raise RuntimeError("At least one labeled row has no skill-match component values.")
+        skill_scores = [float(value) * 100.0 for value in skill_raw if value is not None]
+        calibrated_skill_scores, skill_calibrator = _cross_fitted_calibration(
+            labels,
+            [score / 100.0 for score in skill_scores],
+        )
+        skill_metrics = ranking_metrics(labels, skill_scores) | {
+            "auc_ge_1": auc_binary(labels, skill_scores, positive_label=1),
+            "auc_eq_2": auc_binary(labels, skill_scores, positive_label=2),
+        }
+        skill_calibration = calibration_table(labels, calibrated_skill_scores)
+        label_2_outside = sum(
+            row["label"] == 2 and row["job"].is_tech and row["job"].domain not in domains
+            for row in rows
+        )
+        label_ge_1_outside = sum(
+            row["label"] >= 1 and row["job"].is_tech and row["job"].domain not in domains
+            for row in rows
+        )
+        other_title_rows = db.scalars(
+            select(Job.title)
+            .where(
+                Job.is_tech.is_(True),
+                Job.domain == "other",
+                Job.domain.not_in(domains),
+            )
+            .order_by(Job.id)
+        ).all()
+        title_rng = random.Random(BOOTSTRAP_SEED)
+        other_titles = sorted(title_rng.sample(other_title_rows, min(30, len(other_title_rows))))
+        domain_audit = {
+            "label_2_outside": label_2_outside,
+            "label_ge_1_outside": label_ge_1_outside,
+            "other_titles": other_titles,
+        }
         explanation_rows = db.execute(
-            select(Match.explanation, Match.components_json)
+            select(Job.id, Job.title, Match.explanation, Match.components_json)
             .join(Label, (Label.profile_id == Match.profile_id) & (Label.job_id == Match.job_id))
+            .join(Job, Job.id == Label.job_id)
             .where(Label.profile_id == profile.id)
             .order_by(Label.job_id)
             .limit(100)
@@ -498,17 +890,36 @@ def run_evaluation() -> None:
         taxonomy = {row.canonical: row for row in db.scalars(select(SkillsTaxonomy)).all()}
         rejections = 0
         unallowed = 0
-        for explanation, facts in explanation_rows:
+        rejected_examples: list[dict[str, Any]] = []
+        blank_count = 0
+        for job_id, title, explanation, facts in explanation_rows:
             issues = validate_explanation(explanation, facts, taxonomy)
             if issues:
                 rejections += 1
-            if any(issue.startswith("Unallowed skills mentioned:") for issue in issues):
-                unallowed += 1
+                if any(issue.startswith("Unallowed skills mentioned:") for issue in issues):
+                    unallowed += 1
+                if len(rejected_examples) < 5:
+                    rejected_examples.append(
+                        {
+                            "job_id": job_id,
+                            "title": title,
+                            "issues": issues,
+                        }
+                    )
+            if not str(explanation).strip():
+                blank_count += 1
         sample_count = len(explanation_rows)
-        explanation_stats: dict[str, float | int] = {
+        explanation_stats: dict[str, Any] = {
             "sample_size": sample_count,
             "rejection_rate_pct": 100.0 * rejections / sample_count if sample_count else 0.0,
-            "unallowed_skill_share_pct": 100.0 * unallowed / sample_count if sample_count else 0.0,
+            "unallowed_skill_share_pct": (
+                100.0 * unallowed / sample_count if sample_count else 0.0
+            ),
+            "llm_generated": 0,
+            "template_fallback": 0,
+            "blank_count": blank_count,
+            "source_unknown": sample_count,
+            "rejected_examples": rejected_examples,
         }
         disagreements = sorted(
             [
@@ -526,9 +937,6 @@ def run_evaluation() -> None:
         )[:10]
         latency = _latency_benchmark(db, profile)
 
-    cross_encoder_latency = {
-        "batch_ms": cross_encoder_elapsed,
-    }
     _write_report(
         rows,
         metric_results,
@@ -544,8 +952,78 @@ def run_evaluation() -> None:
         paired_differences,
         (total_tech_jobs, kept_tech_jobs),
     )
+    _append_phase35_report(
+        rows,
+        model_scores,
+        component_diagnostics,
+        strict_metrics,
+        paired_deltas,
+        weight_intervals,
+        regularized_weights,
+        regularized_auc,
+        skill_metrics,
+        skill_calibration,
+        skill_calibrator,
+        domain_audit,
+        explanation_stats,
+    )
     print(f"Wrote docs/eval_results.md for {len(rows)} labeled jobs.")
 
 
+def run_frozen_evaluation() -> None:
+    """Report holdout metrics using frozen labels only; never fit or tune here."""
+    with get_session_factory()() as db:
+        profile = db.scalar(select(Profile).where(Profile.user_id == DEFAULT_PROFILE_USER_ID))
+        if profile is None:
+            raise RuntimeError("The default profile is missing.")
+        total = int(
+            db.scalar(
+                select(func.count(FrozenTestLabel.id)).where(
+                    FrozenTestLabel.profile_id == profile.id
+                )
+            )
+            or 0
+        )
+        rows = db.execute(
+            select(FrozenTestLabel.relevance, Match.score)
+            .join(
+                Match,
+                (Match.profile_id == FrozenTestLabel.profile_id)
+                & (Match.job_id == FrozenTestLabel.job_id),
+            )
+            .where(
+                FrozenTestLabel.profile_id == profile.id,
+                FrozenTestLabel.relevance.is_not(None),
+            )
+            .order_by(FrozenTestLabel.job_id)
+        ).all()
+    print(f"Frozen-only evaluation: {len(rows)} labeled / {total} sampled.")
+    print("No training labels, fitting, or tuning are accessed in this mode.")
+    if not rows:
+        print("No metrics yet; label the frozen sample with scripts/label_tool.py --frozen.")
+        return
+    labels = [int(label) for label, _ in rows if label is not None]
+    scores = [float(score) for label, score in rows if label is not None]
+    metrics = ranking_metrics(labels, scores)
+    print(
+        "nDCG@10={ndcg_at_10:.3f}; Precision@5={precision_at_5:.3f}; "
+        "Spearman={spearman:.3f}; AUC(>=1)={auc_ge_1:.3f}; AUC(==2)={auc_eq_2:.3f}".format(
+            **metrics,
+            auc_ge_1=auc_binary(labels, scores, positive_label=1),
+            auc_eq_2=auc_binary(labels, scores, positive_label=2),
+        )
+    )
+
+
 if __name__ == "__main__":
-    run_evaluation()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--frozen-only",
+        action="store_true",
+        help="Evaluate only the isolated frozen test labels; do not fit weights",
+    )
+    arguments = parser.parse_args()
+    if arguments.frozen_only:
+        run_frozen_evaluation()
+    else:
+        run_evaluation()

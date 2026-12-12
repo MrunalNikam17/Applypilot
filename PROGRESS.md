@@ -520,3 +520,41 @@
 - Added 18 evaluation tests: hand-computed nDCG, Precision@5, Spearman, calibration and extraction metrics; split reproducibility; bootstrap reproducibility; agreement/kappa; and baseline-gate thresholds/validation. Added hardware-domain classification regression tests.
 - Final validation: Ruff passed, mypy passed, pytest passed (206 tests), and the nDCG CI gate passed.
 - Phase 3 implementation stops here; no Phase 4 work started. User actions still pending: complete the 20 blind relabels and the 50-job extraction annotation to replace the explicitly marked pending results in `docs/eval_results.md`.
+
+## Phase 3.5 - Scoring-quality pass
+### Step 1 - Strict metric primitives (complete)
+- Added AUC and precision helpers that support both relevance >= 1 and label == 2, including hand-checked tie behavior.
+- Validation: Ruff, mypy, and pytest pass (208 tests).
+
+### Step 2 - Component diagnostics and strict thresholds (complete)
+- Added component-only AUC/Spearman with bootstrap intervals and null rates, strict Precision@5/AUC thresholds, and paired learned-vs-BM25/RRF deltas.
+- Reported diagnostics in `docs/eval_results.md`; existing labels and match scores were not recomputed.
+
+### Step 3 - Weight stability and regularization (complete)
+- Added 200 class-stratified bootstrap fits and nonnegative L2 logistic weights with deterministic stratified CV AUC.
+- Existing fit-weight trainer continues to use only the training `labels` table.
+
+### Step 4 - Two-score design (complete)
+- Evaluated skill_match separately, defined eligibility, documented the composite ranking function, and recommended the skill_match badge.
+
+### Step 5 - UI calibration (complete)
+- Added cross-fitted isotonic calibration and a 0-100 badge calibration table/breakpoints; uncertainty is explicitly wide at 100 labels.
+
+### Step 6 - Explanation validator audit (complete)
+- Protected common abbreviations such as `e.g.` from false sentence splits; regression tests cover `Node.js`, `C++`, and `e.g.`.
+- All 100 saved explanation fields are blank. No stored text was changed; provenance cannot be inferred. Five blank rejected records and reasons are listed in the report.
+
+### Step 7 - Target-domain audit (complete)
+- Reported outside-domain counts for label 2 and label >=1, plus a seeded random sample of 30 `other` titles; proposed retaining SWE-titled `other` jobs.
+
+### Step 8 - Cross-encoder latency (complete)
+- Separated model-load time from warm batch inference after one warm-up prediction.
+
+### Step 9 - Frozen holdout (complete)
+- Added migration, separate frozen-label table, fixed-seed 40-job sampler, `label_tool.py --frozen`, and `evaluate.py --frozen-only`.
+- Sampled 40 new unlabeled TECH jobs (20 India, 22 entry-level). Primary label count remained 100; holdout metrics await independent labeling.
+- Frozen labels are isolated from fitting/tuning; no Phase 4 work started.
+
+### Step 10 - Report and validation (complete)
+- Updated `docs/eval_results.md` with diagnostics, limitations, and frozen-set instructions.
+- Ruff and mypy pass; pytest passes (214 tests). Frozen-only mode currently reports 0/40 labeled and intentionally produces no metrics yet.

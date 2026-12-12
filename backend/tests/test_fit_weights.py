@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from scripts.fit_weights import fit_component_weights
+from scripts.fit_weights import fit_component_weights, fit_regularized_component_weights
 
 
 def test_fit_component_weights_requires_fifty_labeled_matches() -> None:
@@ -34,3 +34,27 @@ def test_fit_component_weights_cross_validates_and_normalizes_positive_weights()
     assert sum(weights.values()) == pytest.approx(1.0)
     assert all(value >= 0.0 for value in weights.values())
     assert set(coefficients) == set(weights)
+
+
+def test_regularized_weights_are_nonnegative_and_cross_validated() -> None:
+    samples = []
+    for index in range(50):
+        strong = index % 2 == 1
+        samples.append(
+            (
+                {
+                    "required_skill_coverage": 0.9 if strong else 0.1,
+                    "nice_to_have_coverage": 0.1,
+                    "semantic_fit": 0.1,
+                    "level_fit": 0.1,
+                    "location_fit": 0.1,
+                },
+                2 if strong else 0,
+            )
+        )
+
+    weights, auc = fit_regularized_component_weights(samples)
+
+    assert sum(weights.values()) == pytest.approx(1.0)
+    assert all(value >= 0.0 for value in weights.values())
+    assert auc == pytest.approx(1.0)

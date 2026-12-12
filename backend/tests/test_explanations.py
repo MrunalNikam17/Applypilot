@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -67,8 +68,22 @@ def test_explanation_validator_accepts_allowed_alias_and_two_sentences() -> None
 
 def test_explanation_validator_requires_two_or_three_sentences() -> None:
     issues = validate_explanation("Python is documented.", _components(), _taxonomy())
-
     assert any("2 or 3 sentences" in issue for issue in issues)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Node.js is listed. C++ is also listed.",
+        "For e.g. Python is listed. It has evidence.",
+        "I use Node.js and C++. For e.g. this is supported.",
+    ],
+)
+def test_explanation_sentence_count_handles_technical_punctuation(text: str) -> None:
+    assert not any(
+        "2 or 3 sentences" in issue
+        for issue in validate_explanation(text, _components(), _taxonomy())
+    )
 
 
 class FakeLLM:

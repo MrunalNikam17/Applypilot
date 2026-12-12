@@ -6,6 +6,7 @@ import argparse
 import sys
 from collections import defaultdict, deque
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import func, select
@@ -16,7 +17,15 @@ if str(REPO_ROOT / "backend") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "backend"))
 
 from app.core.config import get_settings  # noqa: E402
-from app.db.models import Job, JobSkill, Label, LabelSkip, Match, Profile  # noqa: E402
+from app.db.models import (  # noqa: E402
+    FrozenTestLabel,
+    Job,
+    JobSkill,
+    Label,
+    LabelSkip,
+    Match,
+    Profile,
+)
 from app.db.session import get_session_factory  # noqa: E402
 from app.matching.filters import normalize_location_bucket, target_domains  # noqa: E402
 from app.matching.scoring import effective_weights_version, profile_hash_for  # noqa: E402
@@ -107,6 +116,29 @@ def save_label(db: Session, profile_id: int, job_id: int, relevance: int) -> Non
     if existing is not None:
         raise ValueError("This job already has a relevance label.")
     db.add(Label(profile_id=profile_id, job_id=job_id, relevance=relevance))
+    db.commit()
+
+
+def save_frozen_label(db: Session, profile_id: int, job_id: int, relevance: int) -> None:
+    """Persist a holdout judgment without inserting it into the training labels table."""
+    if relevance not in {0, 1, 2}:
+        raise ValueError("Relevance must be 0 (not relevant), 1 (somewhat), or 2 (strong).")
+    frozen = db.scalar(
+        select(FrozenTestLabel).where(
+            FrozenTestLabel.profile_id == profile_id,
+            FrozenTestLabel.job_id == job_id,
+        )
+    )
+    if frozen is None:
+        raise ValueError("This job is not part of the frozen test sample.")
+    if frozen.relevance is not None:
+        raise ValueError("This frozen job already has a relevance label.")
+    if db.scalar(
+        select(Label).where(Label.profile_id == profile_id, Label.job_id == job_id)
+    ) is not None:
+        raise ValueError("A frozen test job cannot also be used as a training label.")
+    frozen.relevance = relevance
+    frozen.labeled_at = datetime.now(UTC)
     db.commit()
 
 
@@ -271,9 +303,68 @@ def run_label_session(db: Session, profile: Profile, count: int) -> None:
     print(f"Session complete: Labeled {labeled_count} / {count}.")
 
 
+def run_frozen_label_session(db: Session, profile: Profile) -> None:
+    """Label only the frozen sample, without showing scores or primary labels."""
+    rows = db.execute(
+        select(FrozenTestLabel, Match, Job)
+        .join(
+            Match,
+            (Match.profile_id == FrozenTestLabel.profile_id)
+            & (Match.job_id == FrozenTestLabel.job_id),
+        )
+        .join(Job, Job.id == FrozenTestLabel.job_id)
+        .where(FrozenTestLabel.profile_id == profile.id)
+        .order_by(FrozenTestLabel.job_id)
+    ).all()
+    if len(rows) != 40:
+        raise RuntimeError(f"Expected a frozen sample of 40 jobs; found {len(rows)}.")
+    labeled_count = sum(frozen.relevance is not None for frozen, _, _ in rows)
+    pending = [(frozen, match, job) for frozen, match, job in rows if frozen.relevance is None]
+    for _frozen, match, job in pending:
+        required = db.scalars(
+            select(JobSkill.skill_canonical)
+            .where(JobSkill.job_id == job.id, JobSkill.required.is_(True))
+            .order_by(JobSkill.skill_canonical)
+        ).all()
+        candidate = LabelCandidate(
+            job_id=job.id,
+            score=match.score,
+            title=job.title,
+            company=job.company,
+            location=job.location,
+            remote_type=job.remote_type,
+            domain=job.domain,
+            location_bucket=normalize_location_bucket(
+                str(match.components_json.get("location_bucket", "global"))
+            ),
+            min_exp=job.min_exp,
+            max_exp=job.max_exp,
+            seniority=job.seniority,
+            required_skills=tuple(required),
+        )
+        while True:
+            _prompt(candidate, labeled_count, 40)
+            choice = input("Decision (0/1/2, q to pause): ").strip().casefold()
+            if choice == "q":
+                print("Frozen labeling paused; saved decisions will be skipped on resume.")
+                return
+            if choice in {"0", "1", "2"}:
+                break
+            print("Enter 0, 1, 2, or q.")
+        save_frozen_label(db, profile.id, job.id, int(choice))
+        labeled_count += 1
+        print(f"Labeled: {labeled_count} / 40")
+    print(f"Frozen-label session complete: Labeled {labeled_count} / 40.")
+
+
 def main() -> None:
     """Start an interactive relevance labeling session."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--frozen",
+        action="store_true",
+        help="Label the separate frozen test sample instead of training labels",
+    )
     parser.add_argument(
         "--count",
         type=int,
@@ -290,7 +381,10 @@ def main() -> None:
         )
         if profile is None:
             raise RuntimeError("The local profile is not seeded.")
-        run_label_session(db, profile, args.count)
+        if args.frozen:
+            run_frozen_label_session(db, profile)
+        else:
+            run_label_session(db, profile, args.count)
 
 
 if __name__ == "__main__":

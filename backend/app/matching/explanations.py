@@ -21,12 +21,21 @@ logger = get_logger(__name__)
 _VALIDATION_LOCK = threading.Lock()
 _VALIDATION_ATTEMPTS = 0
 _VALIDATION_REJECTIONS = 0
+_ABBREVIATION_PATTERN = re.compile(
+    r"\b(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr)\.(?=\s)",
+    re.IGNORECASE,
+)
 
 
 class ExplanationResponse(BaseModel):
     """Validated JSON shape for the explanation-only LLM response."""
 
     explanation: str = Field(min_length=1, max_length=1500)
+
+
+def _sentence_count(text: str) -> int:
+    protected = _ABBREVIATION_PATTERN.sub(lambda match: match.group().replace(".", "\u0000"), text)
+    return sum(bool(sentence.strip()) for sentence in re.split(r"(?<=[.!?])\s+", protected.strip()))
 
 
 def _allowed_skill_names(components: Mapping[str, Any]) -> set[str]:
@@ -80,12 +89,7 @@ def validate_explanation(
 ) -> list[str]:
     """Reject malformed sentence counts and taxonomy skills absent from components."""
     issues: list[str] = []
-    sentences = [
-        sentence.strip()
-        for sentence in re.split(r"(?<=[.!?])\s+", explanation.strip())
-        if sentence.strip()
-    ]
-    if not 2 <= len(sentences) <= 3:
+    if not 2 <= _sentence_count(explanation) <= 3:
         issues.append("Explanation must contain 2 or 3 sentences.")
 
     allowed = _allowed_skill_names(components)
