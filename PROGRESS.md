@@ -298,5 +298,12 @@
 - Ruff passes, mypy reports no issues in 38 source files, and all 46 tests pass.
 - No Phase 2 work was started.
 
+### Revalidation - 2026-12-12
+- Confirmed the live PostgreSQL report still matches the Step 7 totals above: 4,732 jobs, 3,273 TECH jobs, India=185, remote outside India=602, global-only=2,486, and the same top-20 skill counts.
+- Current `job_skills` rows: 47,214 total (rule=47,044; LLM=170). The Step 4 pre/post replay counts above refer to the earlier Stage 1 dataset; the current counts are after the completed full ingest.
+- The live PostgreSQL idempotency integration test passes; it rolls back its fixture and confirms the repeated upsert does not increase `job_skills`.
+- Ruff passes, mypy reports no issues in 40 source files, and all 46 tests pass.
+- No additional ingest was started; Steps 4-7 were already completed and recorded above. No Phase 2 work was started.
+
 ### Remaining
 - None. Stopped after Step 7; awaiting approval before proceeding.
