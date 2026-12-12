@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     retrieval_reranker_enabled: bool = False
     retrieval_reranker_model: str = "BAAI/bge-reranker-base"
 
+    # Match scoring
+    match_idf_min_weight: float = Field(default=0.5, ge=0.0)
+    match_idf_max_weight: float = Field(default=3.0, ge=0.0)
+    match_skill_semantic_threshold: float = Field(default=0.82, ge=0.0, le=1.0)
+
     # LLM Provider (OpenAI-compatible; defaults to Groq)
     llm_base_url: str = Field(default="https://api.groq.com/openai/v1")
     groq_api_key: str = Field(default="")

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
+import threading
 import time
 from collections.abc import Hashable, Sequence
 from dataclasses import dataclass
@@ -21,6 +23,88 @@ RETRIEVAL_CANDIDATE_LIMIT = 100
 RRF_K = 60
 RERANK_LIMIT = 20
 _TOKEN_RE = re.compile(r"[a-z0-9+#.]+")
+_BM25_INDEX_CACHE: dict[tuple[int, tuple[str, ...]], _Bm25Index] = {}
+_BM25_INDEX_LOCK = threading.Lock()
+
+
+@dataclass(frozen=True)
+class _Bm25Index:
+    """Cached corpus model, invalidated by source data or retrieval-filter changes."""
+
+    fingerprint: str
+    model: object | None
+    job_ids: tuple[int, ...]
+    documents: dict[int, str]
+
+
+def _bm25_filter_key(settings: Settings) -> tuple[str, ...]:
+    return (
+        str(settings.retrieval_tech_only),
+        settings.retrieval_location_bucket,
+        str(settings.retrieval_max_min_exp_years),
+        str(settings.retrieval_include_unknown_experience),
+        str(settings.retrieval_exclude_staff),
+        str(settings.retrieval_exclude_senior),
+        str(settings.retrieval_senior_min_exp_override),
+    )
+
+
+def _bm25_source_fingerprint(db: Session, settings: Settings) -> str:
+    """Detect job edits and required-skill changes without rebuilding the BM25 corpus."""
+    digest = hashlib.sha256()
+    filters = build_hard_filters(settings)
+    for job_id, updated_at in db.execute(
+        select(Job.id, Job.updated_at).where(*filters).order_by(Job.id)
+    ).all():
+        timestamp = updated_at.isoformat() if updated_at is not None else ""
+        digest.update(f"job:{job_id}:{timestamp}\n".encode())
+    for job_id, canonical in db.execute(
+        select(JobSkill.job_id, JobSkill.skill_canonical)
+        .join(Job, Job.id == JobSkill.job_id)
+        .where(*filters, JobSkill.required.is_(True))
+        .order_by(JobSkill.job_id, JobSkill.skill_canonical)
+    ).all():
+        digest.update(f"skill:{job_id}:{canonical}\n".encode())
+    return digest.hexdigest()
+
+
+def _build_bm25_model(tokenized_documents: list[list[str]]) -> object:
+    try:
+        from rank_bm25 import BM25Okapi
+    except ImportError as exc:
+        raise RuntimeError("Install the optional rank-bm25 dependency for retrieval.") from exc
+    return BM25Okapi(tokenized_documents)
+
+
+def _get_bm25_index(
+    db: Session,
+    settings: Settings,
+) -> _Bm25Index:
+    cache_key = (id(db.get_bind()), _bm25_filter_key(settings))
+    with _BM25_INDEX_LOCK:
+        fingerprint = _bm25_source_fingerprint(db, settings)
+        cached = _BM25_INDEX_CACHE.get(cache_key)
+        if cached is not None and cached.fingerprint == fingerprint:
+            return cached
+
+        jobs = db.scalars(
+            select(Job).where(*build_hard_filters(settings)).order_by(Job.id)
+        ).all()
+        required_skills = _required_skills_by_job(db)
+        documents = {
+            job.id: job_embedding_text(job, required_skills.get(job.id, []))
+            for job in jobs
+        }
+        tokenized_documents = [tokenize(documents[job.id]) for job in jobs]
+        model = _build_bm25_model(tokenized_documents) if tokenized_documents else None
+        index = _Bm25Index(
+            fingerprint=fingerprint,
+            model=model,
+            job_ids=tuple(job.id for job in jobs),
+            documents=documents,
+        )
+        _BM25_INDEX_CACHE[cache_key] = index
+        return index
 
 
 @dataclass(frozen=True)
@@ -100,36 +184,21 @@ def _rank_bm25(
     profile_text: str,
     settings: Settings,
     limit: int,
-) -> tuple[list[int], dict[int, Job], dict[int, str]]:
-    try:
-        from rank_bm25 import BM25Okapi
-    except ImportError as exc:
-        raise RuntimeError("Install the optional rank-bm25 dependency for retrieval.") from exc
-
-    jobs = db.scalars(
-        select(Job).where(*build_hard_filters(settings)).order_by(Job.id)
-    ).all()
-    required_skills = _required_skills_by_job(db)
-    documents = {
-        job.id: job_embedding_text(job, required_skills.get(job.id, []))
-        for job in jobs
-    }
-    tokenized_documents = [tokenize(documents[job.id]) for job in jobs]
+) -> tuple[list[int], dict[int, str]]:
+    index = _get_bm25_index(db, settings)
     query_tokens = tokenize(profile_text)
-    if not jobs or not query_tokens:
-        return [], {job.id: job for job in jobs}, documents
+    if not index.job_ids or not query_tokens or index.model is None:
+        return [], index.documents
 
-    model = BM25Okapi(tokenized_documents)
-    scores = model.get_scores(query_tokens)
+    get_scores = getattr(index.model, "get_scores", None)
+    if not callable(get_scores):
+        raise TypeError("BM25 index must provide get_scores.")
+    scores = get_scores(query_tokens)
     ranked = sorted(
-        zip(jobs, scores, strict=True),
-        key=lambda item: (-float(item[1]), item[0].id),
+        zip(index.job_ids, scores, strict=True),
+        key=lambda item: (-float(item[1]), item[0]),
     )
-    return (
-        [job.id for job, _ in ranked[:limit]],
-        {job.id: job for job in jobs},
-        documents,
-    )
+    return [job_id for job_id, _ in ranked[:limit]], index.documents
 
 
 def _rank_dense(
@@ -170,7 +239,7 @@ def retrieve_profile_jobs(
     query_text = profile_embedding_text(profile)
 
     bm25_started = time.perf_counter()
-    bm25_ids, job_by_id, document_by_id = _rank_bm25(
+    bm25_ids, document_by_id = _rank_bm25(
         db, query_text, config, candidate_limit
     )
     bm25_ms = (time.perf_counter() - bm25_started) * 1000
@@ -182,6 +251,7 @@ def retrieve_profile_jobs(
     rrf_started = time.perf_counter()
     fused = reciprocal_rank_fusion([bm25_ids, dense_ids], limit=candidate_limit)
     all_fused_ids = [job_id for job_id, _ in fused]
+    job_by_id: dict[int, Job] = {}
     for job in db.scalars(select(Job).where(Job.id.in_(all_fused_ids))).all():
         job_by_id[job.id] = job
     candidates = [

@@ -373,7 +373,7 @@
 - Added the `skill_stats` table and refresh script. IDF uses `ln((N + 1) / (df + 1))`, where `N` is every TECH job (including jobs without extracted skills) and `df` is the distinct number of TECH jobs containing the skill. Rule/LLM duplicate rows count once.
 - Applied migration `0007_skill_stats` and computed weights for 312 taxonomy skills across 3,297 TECH jobs; 281 skills occur in at least one TECH job.
 - Common examples: Python 0.7246 (1,597 jobs), Distributed Systems 1.1814 (1,011), Security 1.2659 (929). Rare examples with one posting—BM25, FAISS, and several others—have weight 7.4079. Taxonomy skills with zero postings receive the maximum `ln(3298)` weight.
-- Planned Phase 2B use: weighted coverage is the IDF-weighted mass of profile skills present in a job divided by the profile's total skill weight; “Improve your match” prioritizes missing required skills by IDF weight. The LLM will not compute match scores.
+- Planned Phase 2B use: required-skill coverage is job-centric (matched required-skill weight divided by all required-skill weight for that job); jobs with no extracted required skills receive null coverage and that component is excluded and renormalized. Raw IDF remains stored, while scoring clips it to configurable bounds (default 0.5–3.0). “Improve your match” ranks missing required skills by demand among the profile's top 100 matched jobs, using clipped IDF only as a tie-breaker. The LLM will not compute match scores.
 - Ruff passes, mypy reports no issues in 46 source files, and all 132 tests pass. Phase 2A Steps 4-7 and Phase 2B remain.
 
 ### Step 4 - Embeddings (complete)
@@ -401,3 +401,11 @@
 - Listed the largest overall and India-contributing boards in the final report. No companies were added. Seven India-hiring candidates were tested across Greenhouse, Lever, and Ashby using `scripts/validate_companies.py`; all 21 guessed board combinations returned 404, so none were safe to add without discovering their actual supported ATS board URLs.
 - Final profile retrieval returned 100 BM25 and 100 dense candidates, fused to 100; top 10 were printed. RRF is ranking-only; no match score was generated.
 - Ruff passes, mypy reports no issues in 50 source files, and all 144 tests pass. Phase 2A is complete; Phase 2B was not started.
+
+## Phase 2B - Component-based match scoring
+
+### Step 0 - Plan corrections and retrieval performance (in progress)
+- Corrected the Phase 2A IDF/coverage plan: coverage is job-centric, null when the job has no extracted required skills, and null components are excluded with score weights renormalized. Raw IDF stays unchanged; score-time clipping defaults to [0.5, 3.0].
+- Added configurable score-time IDF bounds and semantic skill-match threshold (default 0.82).
+- Reworked BM25 retrieval to cache the built index per engine/filter set and reuse it while its job-update and required-skill fingerprint is unchanged.
+- BM25 warm-query timing and one CPU cross-encoder timing on 20 candidates remain to be measured and recorded.

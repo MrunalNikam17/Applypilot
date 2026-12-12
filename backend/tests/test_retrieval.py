@@ -2,8 +2,16 @@
 
 from __future__ import annotations
 
-import pytest
+from datetime import UTC, datetime
 
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings
+from app.db.base import Base
+from app.db.models import Job
+from app.matching import retrieval
 from app.matching.retrieval import reciprocal_rank_fusion, tokenize
 
 
@@ -35,3 +43,57 @@ def test_tokenizer_is_case_insensitive_and_preserves_technical_symbols() -> None
         "node.js",
         "fastapi",
     ]
+
+
+def test_bm25_index_is_cached_and_rebuilt_when_job_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    settings = Settings(
+        _env_file=None,
+        retrieval_tech_only=False,
+        retrieval_max_min_exp_years=None,
+        retrieval_include_unknown_experience=False,
+        retrieval_exclude_staff=False,
+        retrieval_exclude_senior=False,
+    )
+    original_build = retrieval._build_bm25_model
+    builds = 0
+
+    def count_builds(documents: list[list[str]]) -> object:
+        nonlocal builds
+        builds += 1
+        return original_build(documents)
+
+    monkeypatch.setattr(retrieval, "_build_bm25_model", count_builds)
+    monkeypatch.setattr(retrieval, "_BM25_INDEX_CACHE", {})
+    with Session(engine) as db:
+        job = Job(
+            source="test",
+            external_id="1",
+            company="Example",
+            title="Python Engineer",
+            description_raw="Build Python services",
+            is_tech=True,
+            remote_type="onsite",
+            role_type="sde",
+            seniority="mid",
+            domain="backend",
+            min_exp=1.0,
+            url="https://example.test/1",
+            dedupe_hash="1",
+        )
+        db.add(job)
+        db.commit()
+        first_ids, _ = retrieval._rank_bm25(db, "Python", settings, 10)
+        second_ids, _ = retrieval._rank_bm25(db, "services", settings, 10)
+        assert first_ids == [job.id]
+        assert second_ids == [job.id]
+        assert builds == 1
+
+        job.description_raw = "Build distributed Python services"
+        job.updated_at = datetime.now(UTC)
+        db.commit()
+        retrieval._rank_bm25(db, "distributed", settings, 10)
+        assert builds == 2
