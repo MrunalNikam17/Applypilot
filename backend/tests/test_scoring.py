@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.db.models import Job, SkillsTaxonomy
+from app.db.base import Base
+from app.db.models import Job, Match, Profile, SkillsTaxonomy
 from app.matching.scoring import (
+    MatchComputation,
     ProfileSkillEvidence,
+    calculate_weighted_score,
     clip_idf_weight,
     compute_level_fit,
     compute_location_fit,
     compute_skill_components,
+    effective_weights_version,
     normalize_semantic_scores,
+    persist_match_computations,
     weighted_coverage,
 )
 
@@ -28,6 +35,120 @@ def test_score_time_idf_is_clipped_without_mutating_the_raw_value() -> None:
     assert clip_idf_weight(raw_weight, settings) == 3.0
     assert raw_weight == 9.5
     assert clip_idf_weight(0.1, settings) == 0.5
+
+
+def test_semantic_skill_threshold_default_is_conservative() -> None:
+    assert Settings(_env_file=None).match_skill_semantic_threshold == 0.95
+
+
+def test_weighted_score_renormalizes_when_a_component_is_null() -> None:
+    score = calculate_weighted_score(
+        {
+            "required_skill_coverage": 0.8,
+            "nice_to_have_coverage": None,
+            "semantic_fit": 0.5,
+            "level_fit": 0.4,
+            "location_fit": 1.0,
+        }
+    )
+
+    assert score == pytest.approx(70.0)
+
+
+def test_score_is_deterministic_for_identical_components_and_settings() -> None:
+    components = {
+        "required_skill_coverage": 0.7,
+        "nice_to_have_coverage": 0.4,
+        "semantic_fit": 0.9,
+        "level_fit": 0.6,
+        "location_fit": 1.0,
+    }
+
+    assert calculate_weighted_score(components) == calculate_weighted_score(components)
+
+
+def test_effective_weights_version_changes_when_weights_change() -> None:
+    baseline = effective_weights_version(_settings())
+    changed = effective_weights_version(_settings(match_required_skill_weight=0.4))
+
+    assert changed != baseline
+
+
+@pytest.mark.parametrize(
+    ("new_profile_hash", "new_weights_version"),
+    [("new-profile-hash", "v1:hash"), ("profile-hash", "v2:hash")],
+)
+def test_match_cache_invalidates_when_profile_or_weights_version_changes(
+    new_profile_hash: str,
+    new_weights_version: str,
+) -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine, expire_on_commit=False) as db:
+        profile = Profile(user_id="cache-profile", raw_resume_text="", parsed_json={})
+        job = _job(min_exp=1.0, seniority="junior")
+        db.add_all([profile, job])
+        db.flush()
+        existing = Match(
+            profile_id=profile.id,
+            job_id=job.id,
+            score=50.0,
+            components_json={"level_fit": 0.5},
+            explanation="Stale explanation.",
+            weights_version="v1:hash",
+            profile_hash="profile-hash",
+        )
+        db.add(existing)
+        db.commit()
+        result = MatchComputation(
+            job_id=job.id,
+            score=80.0,
+            components={"level_fit": 0.8},
+            profile_hash=new_profile_hash,
+            weights_version=new_weights_version,
+        )
+
+        assert persist_match_computations(db, profile.id, [result]) == 1
+        refreshed = db.get(Match, existing.id)
+
+    assert refreshed is not None
+    assert refreshed.explanation == ""
+    assert refreshed.profile_hash == new_profile_hash
+    assert refreshed.weights_version == new_weights_version
+
+
+def test_match_cache_preserves_explanation_when_profile_and_version_are_unchanged() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine, expire_on_commit=False) as db:
+        profile = Profile(user_id="cache-profile", raw_resume_text="", parsed_json={})
+        job = _job(min_exp=1.0, seniority="junior")
+        db.add_all([profile, job])
+        db.flush()
+        existing = Match(
+            profile_id=profile.id,
+            job_id=job.id,
+            score=50.0,
+            components_json={"level_fit": 0.5},
+            explanation="Current explanation.",
+            weights_version="v1:hash",
+            profile_hash="profile-hash",
+        )
+        db.add(existing)
+        db.commit()
+        result = MatchComputation(
+            job_id=job.id,
+            score=80.0,
+            components={"level_fit": 0.8},
+            profile_hash="profile-hash",
+            weights_version="v1:hash",
+        )
+
+        persist_match_computations(db, profile.id, [result])
+        refreshed = db.get(Match, existing.id)
+
+    assert refreshed is not None
+    assert refreshed.explanation == "Current explanation."
 
 
 def test_required_coverage_uses_job_skill_weights_and_partial_credit() -> None:

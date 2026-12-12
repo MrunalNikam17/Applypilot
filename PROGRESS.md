@@ -406,7 +406,51 @@
 
 ### Step 0 - Plan corrections and retrieval performance (complete)
 - Corrected the Phase 2A IDF/coverage plan: coverage is job-centric, null when the job has no extracted required skills, and null components are excluded with score weights renormalized. Raw IDF stays unchanged; score-time clipping defaults to [0.5, 3.0].
-- Added configurable score-time IDF bounds and semantic skill-match threshold (default 0.82).
+- Added configurable score-time IDF bounds and semantic skill-match threshold (default 0.95, raised after review of cross-skill false positives).
 - Reworked BM25 retrieval to cache the built index per engine/filter set and reuse it while its job-update and required-skill fingerprint is unchanged.
 - Real PostgreSQL retrieval: cold BM25=1,848.1 ms; warm BM25=85.8 ms (same process, cached corpus); dense=6.8 ms and RRF=14.8 ms on the warm run.
 - CPU cross-encoder benchmark on 20 candidates: model load=231,207.3 ms; inference=10,021.4 ms; total cold call=241,228.7 ms. The reranker remains disabled by default.
+
+### Step 1 - Match components (complete)
+- Added job-centric required and nice-to-have coverage, with null for an empty skill set. Exact and alias matches get full credit; taxonomy-vector semantic matches above the configurable 0.95 default threshold get linear partial credit from 0 at the threshold to 1 at cosine 1.0.
+- Score-time IDF is clipped to configurable bounds (default 0.5–3.0); stored IDF remains raw. Components include matched/missing/partial skills, evidence refs, per-skill clipped weights, raw and min-max-scaled semantic similarity, best project/source, level fit, location fit, and candidate-set hash.
+- Semantic fit uses the best cosine between each job and the whole profile or one of its projects, then min-max scales over the hard-filtered candidate set. A constant observed distribution maps to neutral 0.5; unavailable vectors produce null and are excluded from final-score normalization.
+- Added separately fingerprinted project embeddings and migration `0009_match_scoring_foundation`; embedded all 4 profile projects. The level component uses the configured 0–1 year candidate band (midpoint 0.5), min/max job experience, and internship/role labels only as soft adjustments.
+- Added configurable score weights in component order: required=0.45, nice-to-have=0.25, semantic=0.15, level=0.10, location=0.05. Ruff passes, mypy reports no issues in 50 source files, and all 158 tests pass.
+
+### Step 2 - Deterministic final score and fit-weight training (complete)
+- Final score is a deterministic weighted sum on a 0–100 scale; null components are omitted and remaining weights renormalized. The component weight order and defaults are required=0.45, nice-to-have=0.25, semantic=0.15, level=0.10, location=0.05.
+- Match rows now persist `weights_version`, `profile_hash`, and `computed_at`. The effective version includes the explicit version plus a digest of weights and score-affecting settings, so weight/config changes invalidate cached matches.
+- Added `scripts/fit_weights.py`: when at least 50 labels exist, it uses stratified cross-validation, reports mean AUC and per-component logistic coefficients/normalized weights, and saves a numbered JSON weight file. Relevance >= 1 is the positive class.
+- Training was not run: PostgreSQL currently has 0 labels, below the 50-label minimum. No fitted weight file was written. Ruff passes, mypy reports no issues in 50 source files, and all 162 tests pass.
+
+### Step 3 - Grounded explanations (complete)
+- Added Groq/OpenAI-compatible explanation generation using the configured reasoning model. The prompt receives only the computed component facts and is explicitly forbidden from introducing facts/skills or generating an overall score/rank.
+- Added taxonomy-backed skill-mention validation and 2–3 sentence validation. Invalid output is retried once, then replaced by a two-sentence deterministic template; provider failures also log and use the template.
+- Validator attempts/rejections and the cumulative rejection rate are logged without logging explanation text. Explanations are stored on match rows and reused for the same job/profile hash/weights version; cache-invalidating changes clear old text.
+- Ruff passes, mypy reports no issues in 51 source files, and all 169 tests pass.
+
+### Step 4 - Demand-based match improvement (complete)
+- Added demand ranking over the profile's current top 100 matches. Demand is the number of those distinct jobs listing each missing required skill; clipped IDF is only the secondary sort key.
+- Returns at most three one-line suggestions to build a project using the skill and add it to the profile only when documented evidence exists. Nice-to-have skills are not suggested.
+- Ruff passes, mypy reports no issues in 52 source files, and all 171 tests pass.
+
+### Step 5 - Match APIs (complete)
+- Added `POST /matches/compute` with bounded commits, cache-aware resume, optional `max_jobs` continuation, force recomputation, progress counts/percentage, and elapsed time. It scores only jobs passing the configured hard filters.
+- Added `GET /jobs?sort=match&filters=...` with allowlisted JSON filter overrides and current-version cached scores, plus `GET /jobs/{id}/match` with the full components, cached/lazy explanation, and improvement suggestions.
+- Explanation generation is lazy on detail reads so a full batch does not trigger unbounded LLM calls; no score is generated by the LLM.
+- Ruff passes, mypy reports no issues in 53 source files, and all 176 tests pass.
+
+### Step 6 - Relevance label CLI (complete)
+- Added `scripts/label_tool.py`: presents one job at a time with title, company, location, and key required skills; the computed score is never printed. Supports 0/1/2, skip, quit, and undo-last-label.
+- Samples about 60% from the top 30% by score and 40% from the remainder, balancing company, domain, and location bucket. Existing labels and persistent skips are excluded on resume; undo removes only a label created in the current session.
+- Applied migration `0010_label_skips`. Ruff passes, mypy reports no issues in 54 source files, and all 179 tests pass.
+
+### Step 7 - Focused tests and real-data report (complete)
+- Added focused coverage for score determinism, null-component renormalization, job-centric coverage math, alias and semantic skill matches, explanation skill validation, demand ranking, weights-version invalidation, and related matching behavior. Final validation: Ruff passed, mypy passed for 54 source files, and pytest reported 184 passed.
+- Audited the real-data semantic skill partials after the initial 0.90 threshold: several were cross-skill false positives (for example LangGraph/LangChain and speech recognition/computer vision). Raised the configurable default to 0.95 and recomputed all 1,126 eligible TECH matches in 17.702 seconds. The final set has 0 semantic partial skill matches; recomputing every stored score from its components produced 0 mismatches.
+- Final score distribution for 1,126 hard-filter-passing TECH jobs: min 9.1574, median 24.22285, max 89.3963. Histogram: 00–09=2, 10–19=313, 20–29=479, 30–39=226, 40–49=65, 50–59=25, 60–69=10, 70–79=1, 80–89=5, 90–100=0.
+- No senior/staff jobs appear in the top 15. There are 46 jobs with no extracted required skills; their highest score is 70.3658 (Full-Stack Engineer, ElevenLabs), where null skill components are excluded and the remaining weights are renormalized. None of those jobs scores 80 or higher.
+- Top 15 titles and scores: Asana Software Engineer Intern (89.3963, 89.0186, 88.8906); OpenAI Frontend Software Engineer, ChatGPT Space (86.0375) and Codex App (85.1100); ElevenLabs Full-Stack Engineer (70.3658); Anthropic Hardware Systems Engineer, Signal Integrity (65.2407); OpenAI Frontend Software Engineer, Dots (65.2350); Rubrik Software Engineer - Data Protection (64.5733); Affirm Software Engineer Intern (64.4807); Stripe Software Engineer, Money Movement (64.4042); Mercury Software Engineer - Product (64.3744); Zoox AI Engineering Intern, Operational Safety (64.1958); OpenAI Full Stack Software Engineer, Dots for Companies (63.2872) and Agent Enablement (62.7587).
+- Bottom five, lowest first: Ramp Software Engineer, Production Engineering (9.1574); OpenAI Research Scientist (9.2545); Stripe Specialist Solutions Architect, Data (10.2252); SambaNova Senior AI Performance Engineer (10.4100); Anthropic Research Scientist, Life Sciences (10.5446).
+- Review flags: 13 of the top 15 are Global-only, reflecting the configured location weight of 0.05; all five 80+ scores are skill-coverage-backed, but 46 jobs have no extracted required skills and can still rank moderately after null-component renormalization. The Anthropic Signal Integrity posting ranked 65.2407 because the extractor interpreted “BERT” (bit-error-rate tester equipment) as the NLP skill BERT; the job also requires Machine Learning, which is missing. This is an upstream skill-extraction ambiguity, not a score-calculation error. PostgreSQL still has 0 relevance labels, so fitted weights were not trained.

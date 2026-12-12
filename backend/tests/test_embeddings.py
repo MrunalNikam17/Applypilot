@@ -6,8 +6,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.db.base import Base
-from app.db.models import Job, JobSkill, Profile, SkillsTaxonomy
+from app.db.models import Job, JobSkill, Profile, ProfileProjectEmbedding, SkillsTaxonomy
 from app.matching.embeddings import (
+    embed_profile_projects,
     embed_profiles,
     embed_taxonomy,
     embed_tech_jobs,
@@ -107,6 +108,42 @@ def test_taxonomy_and_profile_embeddings_skip_unchanged_inputs() -> None:
         assert embed_profiles(db, encoder, model_name="test-model").updated == 1
 
     assert encoder.encoded_count == 4
+
+
+def test_profile_project_embeddings_are_separate_and_resume_by_fingerprint() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    encoder = FakeEncoder()
+    with Session(engine, expire_on_commit=False) as db:
+        profile = Profile(
+            user_id="project-profile",
+            raw_resume_text="",
+            parsed_json={
+                "projects": [
+                    {
+                        "id": "ratelimitr",
+                        "name": "RateLimitr",
+                        "description": "Distributed rate limiter",
+                        "tech_stack": ["TypeScript", "Redis"],
+                        "metrics": [],
+                    }
+                ]
+            },
+        )
+        db.add(profile)
+        db.commit()
+
+        assert embed_profile_projects(db, encoder, model_name="test-model").updated == 1
+        assert embed_profile_projects(db, encoder, model_name="test-model").updated == 0
+        vector = db.get(ProfileProjectEmbedding, (profile.id, "ratelimitr"))
+        assert vector is not None
+        assert len(vector.embedding) == 384
+
+        profile.parsed_json["projects"][0]["description"] = "Updated description"
+        db.commit()
+        assert embed_profile_projects(db, encoder, model_name="test-model").updated == 1
+
+    assert encoder.encoded_count == 2
 
 
 def _job(external_id: str, *, is_tech: bool) -> Job:

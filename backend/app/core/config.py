@@ -41,8 +41,9 @@ class Settings(BaseSettings):
     # Match scoring
     match_idf_min_weight: float = Field(default=0.5, ge=0.0)
     match_idf_max_weight: float = Field(default=3.0, ge=0.0)
-    match_skill_semantic_threshold: float = Field(default=0.82, ge=0.0, le=1.0)
-    match_weights_version: str = "v1"
+    match_skill_semantic_threshold: float = Field(default=0.95, ge=0.0, le=1.0)
+    match_weights_version: str = Field(default="v1", min_length=1, max_length=32)
+    match_weights_file: Path | None = None
     match_required_skill_weight: float = Field(default=0.45, ge=0.0)
     match_nice_to_have_weight: float = Field(default=0.25, ge=0.0)
     match_semantic_weight: float = Field(default=0.15, ge=0.0)
@@ -54,7 +55,6 @@ class Settings(BaseSettings):
     match_location_india_weight: float = Field(default=1.0, ge=0.0, le=1.0)
     match_location_remote_weight: float = Field(default=0.75, ge=0.0, le=1.0)
     match_location_global_weight: float = Field(default=0.25, ge=0.0, le=1.0)
-    match_location_unknown_weight: float = Field(default=0.4, ge=0.0, le=1.0)
 
     # LLM Provider (OpenAI-compatible; defaults to Groq)
     llm_base_url: str = Field(default="https://api.groq.com/openai/v1")

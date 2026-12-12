@@ -299,6 +299,22 @@ class Label(Base):
     )
 
 
+class LabelSkip(Base):
+    """Persist explicit label-tool skips so resumed sessions do not repeat jobs."""
+
+    __tablename__ = "label_skips"
+
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), primary_key=True
+    )
+    job_id: Mapped[int] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True
+    )
+    skipped_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class IngestionRun(Base):
     """Tracks connector ingestion runs and deduplication statistics."""
 

@@ -124,6 +124,63 @@ def normalize_semantic_scores(
     }
 
 
+def component_weights(settings: Settings | None = None) -> dict[str, float]:
+    """Load configured weights, optionally overriding them from a fitted version file."""
+    config = settings or get_settings()
+    weights = {
+        "required_skill_coverage": config.match_required_skill_weight,
+        "nice_to_have_coverage": config.match_nice_to_have_weight,
+        "semantic_fit": config.match_semantic_weight,
+        "level_fit": config.match_level_weight,
+        "location_fit": config.match_location_weight,
+    }
+    if config.match_weights_file is None:
+        return weights
+    try:
+        payload = json.loads(config.match_weights_file.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ValueError(
+            f"Unable to read configured match weights file: {config.match_weights_file}"
+        ) from exc
+    except json.JSONDecodeError as exc:
+        raise ValueError("Configured match weights file is not valid JSON.") from exc
+
+    fitted = payload.get("component_weights")
+    if not isinstance(fitted, dict):
+        raise ValueError("Configured match weights file has no component_weights object.")
+    if set(fitted) != set(weights):
+        raise ValueError("Configured match weights file has an unexpected component set.")
+    parsed = {name: float(value) for name, value in fitted.items()}
+    if any(not math.isfinite(value) or value < 0.0 for value in parsed.values()):
+        raise ValueError("Configured match weights must be finite and nonnegative.")
+    if sum(parsed.values()) <= 0.0:
+        raise ValueError("Configured match weights must have a positive sum.")
+    return parsed
+
+
+def effective_weights_version(settings: Settings | None = None) -> str:
+    """Bind the explicit version to every score-affecting configuration value."""
+    config = settings or get_settings()
+    digest_payload = {
+        "base_version": config.match_weights_version,
+        "weights": component_weights(config),
+        "idf_min": config.match_idf_min_weight,
+        "idf_max": config.match_idf_max_weight,
+        "skill_threshold": config.match_skill_semantic_threshold,
+        "candidate_experience_min": config.match_candidate_min_experience_years,
+        "candidate_experience_max": config.match_candidate_max_experience_years,
+        "candidate_internship": config.match_candidate_has_internship,
+        "location_weights": [
+            config.match_location_india_weight,
+            config.match_location_remote_weight,
+            config.match_location_global_weight,
+        ],
+    }
+    serialized = json.dumps(digest_payload, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(serialized.encode()).hexdigest()[:12]
+    return f"{config.match_weights_version}:{digest}"
+
+
 def compute_level_fit(job: Job, settings: Settings | None = None) -> float:
     """Estimate experience fit, using title-derived labels only as a soft adjustment."""
     config = settings or get_settings()
@@ -171,13 +228,7 @@ def calculate_weighted_score(
 ) -> float:
     """Return the deterministic 0-100 weighted score, renormalizing null components."""
     config = settings or get_settings()
-    weights = {
-        "required_skill_coverage": config.match_required_skill_weight,
-        "nice_to_have_coverage": config.match_nice_to_have_weight,
-        "semantic_fit": config.match_semantic_weight,
-        "level_fit": config.match_level_weight,
-        "location_fit": config.match_location_weight,
-    }
+    weights = component_weights(config)
     active = {
         key: (value, weights[key])
         for key, value in components.items()
@@ -398,6 +449,16 @@ def _profile_hash(profile: Profile, profile_skill_rows: Sequence[ProfileSkill]) 
     return hashlib.sha256(serialized.encode()).hexdigest()
 
 
+def profile_hash_for(db: Session, profile: Profile) -> str:
+    """Return a cache key covering structured profile data and evidence-linked skills."""
+    rows = db.scalars(
+        select(ProfileSkill)
+        .where(ProfileSkill.profile_id == profile.id)
+        .order_by(ProfileSkill.skill_canonical)
+    ).all()
+    return _profile_hash(profile, rows)
+
+
 def _candidate_set_hash(
     jobs: Sequence[Job],
     skill_rows: Sequence[JobSkill],
@@ -527,6 +588,13 @@ def compute_profile_matches(
             "semantic_fit": semantic_fit,
             "semantic_similarity": raw_semantic[job.id],
             "semantic_best_project_id": best_projects[job.id],
+            "semantic_best_source": (
+                "project"
+                if best_projects[job.id] is not None
+                else "whole_profile"
+                if raw_semantic[job.id] is not None
+                else None
+            ),
             "level_fit": compute_level_fit(job, config),
             "location_fit": compute_location_fit(job, config),
             "location_bucket": classify_job_location(job.location, job.remote_type),
@@ -542,7 +610,7 @@ def compute_profile_matches(
                 score=score,
                 components=components,
                 profile_hash=profile_hash,
-                weights_version=config.match_weights_version,
+                weights_version=effective_weights_version(config),
             )
         )
     return computations
@@ -552,45 +620,51 @@ def persist_match_computations(
     db: Session,
     profile_id: int,
     computations: Sequence[MatchComputation],
+    *,
+    batch_size: int = 100,
 ) -> int:
     """Upsert component scores in bounded commits, preserving only valid explanations."""
     if not computations:
         return 0
-    existing = {
-        row.job_id: row
-        for row in db.scalars(
-            select(Match).where(
-                Match.profile_id == profile_id,
-                Match.job_id.in_([item.job_id for item in computations]),
-            )
-        ).all()
-    }
+    if batch_size < 1:
+        raise ValueError("Match persistence batch size must be positive.")
     now = datetime.now(UTC)
-    for item in computations:
-        row = existing.get(item.job_id)
-        if row is None:
-            row = Match(
-                profile_id=profile_id,
-                job_id=item.job_id,
-                score=item.score,
-                components_json=item.components,
-                explanation="",
-                weights_version=item.weights_version,
-                profile_hash=item.profile_hash,
-                computed_at=now,
-            )
-            db.add(row)
-        else:
-            cache_valid = (
-                row.profile_hash == item.profile_hash
-                and row.weights_version == item.weights_version
-            )
-            row.score = item.score
-            row.components_json = item.components
-            row.weights_version = item.weights_version
-            row.profile_hash = item.profile_hash
-            row.computed_at = now
-            if not cache_valid:
-                row.explanation = ""
-    db.commit()
+    for offset in range(0, len(computations), batch_size):
+        batch = computations[offset : offset + batch_size]
+        existing = {
+            row.job_id: row
+            for row in db.scalars(
+                select(Match).where(
+                    Match.profile_id == profile_id,
+                    Match.job_id.in_([item.job_id for item in batch]),
+                )
+            ).all()
+        }
+        for item in batch:
+            row = existing.get(item.job_id)
+            if row is None:
+                row = Match(
+                    profile_id=profile_id,
+                    job_id=item.job_id,
+                    score=item.score,
+                    components_json=item.components,
+                    explanation="",
+                    weights_version=item.weights_version,
+                    profile_hash=item.profile_hash,
+                    computed_at=now,
+                )
+                db.add(row)
+            else:
+                cache_valid = (
+                    row.profile_hash == item.profile_hash
+                    and row.weights_version == item.weights_version
+                )
+                row.score = item.score
+                row.components_json = item.components
+                row.weights_version = item.weights_version
+                row.profile_hash = item.profile_hash
+                row.computed_at = now
+                if not cache_valid:
+                    row.explanation = ""
+        db.commit()
     return len(computations)
