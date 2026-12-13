@@ -665,3 +665,44 @@
 ### Step 3 - Validation (complete)
 - Ruff passed; mypy passed (69 source files); pytest passed (233 tests).
 - Frontend TypeScript lint passed; Vitest passed (7 tests); Vite production build passed.
+
+## Final pre-deploy fixes
+
+### Step 1 - Match recomputation and status (complete)
+- Database verification passed exactly before changes: 100 labels (29 label-0, 42 label-1, 29 label-2), 4,732 jobs.
+- Alembic revision advanced from `0014_nullable_match_score` to `0015_match_recompute_status` after applying the existing recomputation-status migration.
+- Existing profile PUT/resume POST recomputation, persistent running/done/failed status, stale-result retention, and changed-content/job/hash caching remain intact.
+- `/matches/status` remains available with idle/running/done/failed state and processed/total progress.
+- Validation: Ruff passed; mypy passed (69 source files); pytest passed (235 tests); frontend lint passed; Vitest passed (7 tests); Vite build passed.
+
+### Step 2 - Coverage bands (complete)
+- Match bands now use configurable coverage thresholds: Strong >= 60, Moderate >= 30 and < 60, Low < 30.
+- `match_pct == null` continues to display "Not enough data"; required-skill counts no longer imply a Moderate band.
+- The percentage remains tooltip-only in the UI.
+- Validation: Ruff passed; mypy passed (69 source files); pytest passed (235 tests); frontend lint passed; Vitest passed (7 tests); Vite build passed.
+
+### Step 3 - Eligibility wording (complete)
+- Level fit is presented as Good / Stretch / Unlikely rather than raw numeric scores.
+- Remote jobs with named country/city location text show "Remote (check eligibility)".
+- `US only` location text shows "US only".
+- Raw minimum-experience numbers and seniority-only chips are removed from the UI eligibility summary.
+- Validation: Ruff passed; mypy passed (69 source files); pytest passed (235 tests); frontend lint passed; Vitest passed (7 tests); Vite build passed.
+
+### Step 4 - Default sorting and senior-role toggle (complete)
+- Default match sorting is band-first, then level fit, then recency.
+- Staff/principal roles are hidden by default and can be restored with "Show senior roles".
+- Recent sorting remains available and still returns jobs when no matches exist.
+
+### Step 5 - Production configuration and startup safety (complete)
+- Added environment-based settings for production mode, public-demo mode, public profile editing, public LLM access, and rate limiting.
+- Added `/health`, CORS configuration, production startup validation for missing `DATABASE_URL` and `CORS_ALLOWED_ORIGINS`, and an in-process per-client rate limit.
+- Public LLM explanation/profile extraction paths are disabled by default through `PUBLIC_LLM_ENABLED=false`.
+- Normal API startup and the demo seed do not load the Sentence Transformers model; production uses precomputed embeddings.
+- Validation: Ruff passed; mypy passed (69 source files); pytest passed (235 tests); frontend lint passed; Vitest passed (7 tests); Vite build passed.
+
+### Step 6 - Demo data and privacy (complete)
+- Default demo seeding remains fictitious and uses precomputed 384-dimensional vectors; normal seeding never loads the embedding model.
+- Added `--real-postings`, `--source`, and `--limit` options to `scripts/seed_demo.py`; real mode is capped at 500 postings and stores source labels and original posting URLs.
+- Real-posting mode uses public Greenhouse, Lever, and Ashby connectors from `data/companies.yaml` and requires no real profile, resume text, labels, API keys, or secrets.
+- Demo profile data remains separate from real profile/resume data, and demo matches are precomputed before the public site is served.
+- Validation: Ruff passed; mypy passed (69 source files including the seed script); pytest passed (235 tests); frontend lint passed; Vitest passed (7 tests); Vite build passed.

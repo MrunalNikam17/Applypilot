@@ -10,7 +10,7 @@ export type MatchStatus = {
 export interface Eligibility {
   location_bucket: string | null;
   remote_type: string | null;
-  level_fit: number | null;
+  level_fit: "Good" | "Stretch" | "Unlikely" | null;
   min_exp: number | null;
   seniority: string | null;
 }

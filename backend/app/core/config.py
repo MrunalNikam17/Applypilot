@@ -61,6 +61,15 @@ class Settings(BaseSettings):
     match_location_india_weight: float = Field(default=1.0, ge=0.0, le=1.0)
     match_location_remote_weight: float = Field(default=0.75, ge=0.0, le=1.0)
     match_location_global_weight: float = Field(default=0.25, ge=0.0, le=1.0)
+    match_strong_band_threshold: float = Field(default=60.0, ge=0.0, le=100.0)
+    match_moderate_band_threshold: float = Field(default=30.0, ge=0.0, le=100.0)
+
+    # Public deployment safety
+    environment: Literal["local", "staging", "production"] = "local"
+    public_demo: bool = False
+    public_llm_enabled: bool = False
+    public_profile_editing_enabled: bool = True
+    rate_limit_requests_per_minute: int = Field(default=60, ge=1)
 
     # LLM Provider (OpenAI-compatible; defaults to Groq)
     llm_base_url: str = Field(default="https://api.groq.com/openai/v1")

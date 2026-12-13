@@ -29,18 +29,22 @@ function ErrorMessage({ message, retry }: { message: string; retry?: () => void 
 }
 
 function EligibilityChips({ eligibility }: { eligibility: JobSummary["eligibility"] }) {
+  const workStyle = eligibility.remote_type === "remote_check_eligibility"
+    ? "Remote (check eligibility)"
+    : eligibility.remote_type === "us_only"
+      ? "US only"
+      : eligibility.remote_type;
   const fields: Array<[string, string | number | null]> = [
     ["Location", eligibility.location_bucket],
-    ["Work style", eligibility.remote_type],
+    ["Work style", workStyle],
     ["Level fit", eligibility.level_fit],
-    ["Seniority", eligibility.seniority],
-    ["Min. experience", eligibility.min_exp === null ? null : `${eligibility.min_exp} yrs`],
   ];
   return <div className="chips">{fields.filter(([, value]) => value !== null).map(([name, value]) =>
     <span className="chip" key={name}>{name}: {String(value).replaceAll("_", " ")}</span>)}</div>;
 }
 
 function App() {
+  const publicDemo = import.meta.env.VITE_PUBLIC_DEMO === "true";
   const [page, setPage] = useState<Page>("search");
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [query, setQuery] = useState("");
@@ -48,6 +52,7 @@ function App() {
   const [remote, setRemote] = useState("");
   const [seniority, setSeniority] = useState("");
   const [sort, setSort] = useState<"match" | "recent">("match");
+  const [showSeniorRoles, setShowSeniorRoles] = useState(false);
   const [domainFilter, setDomainFilter] = useState(true);
   const [offset, setOffset] = useState(0);
   const [total, setTotal] = useState(0);
@@ -82,6 +87,7 @@ function App() {
       const params = new URLSearchParams({
         domain_filter: String(domainFilter),
         sort,
+        show_senior_roles: String(showSeniorRoles),
         limit: "20",
         offset: String(offset),
       });
@@ -97,7 +103,7 @@ function App() {
     } finally {
       setLoadingJobs(false);
     }
-  }, [domainFilter, location, offset, query, remote, seniority, sort]);
+  }, [domainFilter, location, offset, query, remote, seniority, showSeniorRoles, sort]);
 
   useEffect(() => { void loadJobs(); }, [loadJobs]);
 
@@ -297,6 +303,7 @@ function App() {
             <option value="match">Skill match</option><option value="recent">Most recent</option>
           </select>
           <label className="domain-toggle"><input type="checkbox" checked={domainFilter} onChange={(event) => setDomainFilter(event.target.checked)} /> Target domains</label>
+          <label className="domain-toggle"><input type="checkbox" checked={showSeniorRoles} onChange={(event) => { setShowSeniorRoles(event.target.checked); setOffset(0); }} /> Show senior roles</label>
         </section>
         <div className="results-heading"><div><h2>{selected ? "Job details" : "Recommended roles"}</h2><p>{selected ? "Review the match details and original posting." : `${total.toLocaleString()} roles based on your profile`}</p></div>
           {selected && <button className="button secondary" onClick={() => setSelected(null)}>← Back to results</button>}
@@ -346,10 +353,11 @@ function App() {
 
       {page === "profile" && <section className="page-section">
         <div className="page-title"><div className="eyebrow">YOUR EXPERIENCE</div><h1>Profile</h1><p>Keep your skills and evidence up to date to improve your matches.</p></div>
+        {publicDemo && <div className="notice"><strong>Public demo profile</strong><span>Editing is disabled so this shared profile remains unchanged.</span></div>}
         {profileError && <ErrorMessage message={profileError} retry={() => void loadProfile()} />}
         {!profile ? <div className="content-card"><Skeletons /></div> : <>
           <div className="content-card upload-card"><div><h2>Import your resume</h2><p className="muted">PDF only. Parsed details are editable before you use them.</p></div>
-            <label className="button secondary upload-button">Upload PDF<input type="file" accept="application/pdf,.pdf" onChange={(event) => void uploadResume(event.target.files?.[0])} /></label>
+            {!publicDemo && <label className="button secondary upload-button">Upload PDF<input type="file" accept="application/pdf,.pdf" onChange={(event) => void uploadResume(event.target.files?.[0])} /></label>}
           </div>
           <div className="content-card"><div className="section-heading"><div><h2>Skills</h2><p className="muted">Add evidence links from a project or experience record.</p></div>
             <button className="button secondary" onClick={() => setProfile({ ...profile, skills: [...profile.skills, { canonical: "", source_terms: [], evidence_refs: [], verification_status: "unverified" }] })}>+ Add skill</button></div>
@@ -365,7 +373,7 @@ function App() {
               <div className="record-card" key={`${kind}-${String(record.id ?? index)}`}><span className="eyebrow">{kind}</span><strong>{String(record.role ?? record.name ?? "Untitled")}</strong><span>{String(record.company ?? record.description ?? "")}</span><code>{String(record.id ?? "No evidence ID")}</code></div>)}
             {!profile.experience.length && !profile.projects.length && <EmptyLine text="No experience or project evidence records are available." />}
           </div></div>
-          <div className="form-actions"><button className="button primary" onClick={() => void saveProfile()}>Save profile</button></div>
+          {!publicDemo && <div className="form-actions"><button className="button primary" onClick={() => void saveProfile()}>Save profile</button></div>}
         </>}
       </section>}
 
@@ -380,7 +388,7 @@ function App() {
             </article>)}</div>}
       </section>}
     </main>
-    <footer><span>ApplyPilot</span><span>Thoughtful job search, powered by your skills.</span></footer>
+    <footer><span>ApplyPilot</span><span>Demo uses sample data. First load may take about a minute.</span></footer>
   </div>;
 }
 

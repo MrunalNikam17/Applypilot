@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from datetime import datetime
 from typing import Any, Literal
@@ -155,10 +156,36 @@ def _settings_with_filters(
 
 
 def _eligibility(components: dict[str, Any]) -> dict[str, str | float | None]:
+    level_fit = float(components["level_fit"])
+    seniority = str(components["seniority"])
+    min_exp = components["min_exp"]
+    if seniority in {"staff", "principal"} or (
+        isinstance(min_exp, (int, float)) and float(min_exp) >= 8.0
+    ):
+        level_word = "Unlikely"
+    elif level_fit >= 0.75:
+        level_word = "Good"
+    elif level_fit >= 0.45:
+        level_word = "Stretch"
+    else:
+        level_word = "Unlikely"
+    remote_type = str(components["remote_type"])
+    location = str(components.get("location") or "")
+    if remote_type == "remote":
+        location_folded = location.casefold()
+        if re.search(r"\bus\s*(?:only|citizens|persons)\b", location_folded):
+            remote_type = "us_only"
+        elif any(term in location_folded for term in (
+            "united states", "u.s.", "usa", "canada", "uk",
+            "united kingdom", "india", "germany", "france", "singapore",
+            "australia", "bengaluru", "bangalore", "london", "mumbai",
+            "new york", "san francisco",
+        )):
+            remote_type = "remote_check_eligibility"
     return {
         "location_bucket": components["location_bucket"],
-        "remote_type": components["remote_type"],
-        "level_fit": round(float(components["level_fit"]), 4),
+        "remote_type": remote_type,
+        "level_fit": level_word,
         "min_exp": components["min_exp"],
         "seniority": components["seniority"],
     }
@@ -168,10 +195,33 @@ def _eligibility_for_job(
     job: Job,
     settings: Settings,
 ) -> dict[str, str | float | None]:
+    level_fit = compute_level_fit(job, settings)
+    if job.seniority in {"staff", "principal"} or (
+        job.min_exp is not None and job.min_exp >= 8.0
+    ):
+        level_word = "Unlikely"
+    elif level_fit >= 0.75:
+        level_word = "Good"
+    elif level_fit >= 0.45:
+        level_word = "Stretch"
+    else:
+        level_word = "Unlikely"
+    remote_type = job.remote_type
+    location = (job.location or "").strip()
+    if remote_type == "remote":
+        if re.search(
+            r"\b(?:united states|u\.s\.|usa|us only|canada|uk|united kingdom|"
+            r"india|germany|france|singapore|australia)\b",
+            location,
+            re.IGNORECASE,
+        ):
+            remote_type = "remote_check_eligibility"
+        if re.search(r"\bus\s*(?:only|citizens|persons)\b", location, re.IGNORECASE):
+            remote_type = "us_only"
     return {
         "location_bucket": classify_job_location(job.location, job.remote_type),
-        "remote_type": job.remote_type,
-        "level_fit": round(compute_level_fit(job, settings), 4),
+        "remote_type": remote_type,
+        "level_fit": level_word,
         "min_exp": job.min_exp,
         "seniority": job.seniority,
     }
@@ -372,6 +422,10 @@ def get_jobs(
         "intern", "new_grad", "junior", "mid", "senior", "staff", "unknown"
     ] | None = Query(default=None),
     sort: Literal["match", "recent"] = Query(default="match"),
+    show_senior_roles: bool = Query(
+        default=False,
+        description="Include staff/principal roles; hidden by default.",
+    ),
     filters: str | None = Query(
         default=None,
         description="URL-encoded JSON object of supported hard-filter overrides.",
@@ -400,7 +454,7 @@ def get_jobs(
         update={
             "retrieval_max_min_exp_years": None,
             "retrieval_include_unknown_experience": True,
-            "retrieval_exclude_staff": False,
+            "retrieval_exclude_staff": not show_senior_roles,
             "retrieval_exclude_senior": False,
         }
     )
@@ -445,12 +499,28 @@ def get_jobs(
             select(func.count(Match.id)).where(Match.profile_id == profile.id)
         )
     )
-    ordering = (
-        (Match.score.desc().nullslast(), Job.posted_at.desc().nullslast(), Job.id)
-        if sort == "match" and has_any_matches
-        else (Job.posted_at.desc().nullslast(), Job.id.desc())
-    )
-    rows = db.execute(match_query.order_by(*ordering).limit(limit).offset(offset)).all()
+    if sort == "match" and has_any_matches:
+        rows = db.execute(match_query).all()
+
+        def match_sort_key(row: tuple[Job, Match | None]) -> tuple[float, float, float, int]:
+            job, match = row
+            if match is None or match.score is None:
+                band_rank = 3.0
+            else:
+                if match.score >= settings.match_strong_band_threshold:
+                    band_rank = 0.0
+                elif match.score >= settings.match_moderate_band_threshold:
+                    band_rank = 1.0
+                else:
+                    band_rank = 2.0
+            level_fit = float(match.components_json.get("level_fit", 0.0)) if match else 0.0
+            posted_rank = job.posted_at.timestamp() if job.posted_at is not None else 0.0
+            return band_rank, -level_fit, -posted_rank, -job.id
+        rows = sorted(rows, key=match_sort_key)
+        rows = rows[offset : offset + limit]
+    else:
+        ordering = (Job.posted_at.desc().nullslast(), Job.id.desc())
+        rows = db.execute(match_query.order_by(*ordering).limit(limit).offset(offset)).all()
     items = []
     for job, match in rows:
         is_stale = match is not None and (
@@ -470,7 +540,13 @@ def get_jobs(
                 location=job.location,
                 match_pct=match.score if match is not None else None,
                 match_band=(
-                    match_band(match.score) if match is not None else "computing"
+                    match_band(
+                        match.score,
+                        strong_threshold=settings.match_strong_band_threshold,
+                        moderate_threshold=settings.match_moderate_band_threshold,
+                    )
+                    if match is not None
+                    else "computing"
                 ),
                 reason=(
                     "insufficient_data"
@@ -546,7 +622,11 @@ async def get_job_detail(
         seniority=job.seniority,
         min_exp=job.min_exp,
         match_pct=match.score,
-        match_band=match_band(match.score),
+        match_band=match_band(
+            match.score,
+            strong_threshold=settings.match_strong_band_threshold,
+            moderate_threshold=settings.match_moderate_band_threshold,
+        ),
         reason="insufficient_data" if match.score is None else None,
         is_stale=is_stale,
         weights_version=match.weights_version,

@@ -5,6 +5,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.db.models import Profile, ProfileSkill
 from app.db.session import get_db
 from app.extraction.llm_client import LLMClient
@@ -32,12 +33,12 @@ async def _read_bounded_pdf_body(request: Request) -> bytes:
     """Read an uploaded PDF without buffering beyond the supported size."""
     content_length = request.headers.get("content-length")
     if content_length and content_length.isdigit() and int(content_length) > MAX_RESUME_PDF_BYTES:
-        raise HTTPException(status_code=413, detail="The PDF exceeds the 10 MiB size limit.")
+        raise HTTPException(status_code=413, detail="The PDF exceeds the 5 MB size limit.")
 
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > MAX_RESUME_PDF_BYTES:
-            raise HTTPException(status_code=413, detail="The PDF exceeds the 10 MiB size limit.")
+            raise HTTPException(status_code=413, detail="The PDF exceeds the 5 MB size limit.")
         body.extend(chunk)
     return bytes(body)
 
@@ -70,6 +71,17 @@ async def put_profile(
     use_llm: bool = Query(default=False),
 ) -> ProfileSchema:
     """Replace the profile from JSON, or extract it from a raw application/pdf body."""
+    settings = get_settings()
+    if settings.public_demo and not settings.public_profile_editing_enabled:
+        raise HTTPException(
+            status_code=403,
+            detail="Profile editing is disabled on this public demo.",
+        )
+    if use_llm and settings.public_demo and not settings.public_llm_enabled:
+        raise HTTPException(
+            status_code=403,
+            detail="LLM profile extraction is disabled on this public demo.",
+        )
     content_type = request.headers.get("content-type", "").split(";", maxsplit=1)[0].strip()
     raw_resume_text = ""
 

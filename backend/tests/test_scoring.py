@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.db.base import Base
 from app.db.models import Job, Match, Profile, SkillsTaxonomy
+from app.matching.presentation import match_band
 from app.matching.scoring import (
     MatchComputation,
     ProfileSkillEvidence,
@@ -27,6 +28,14 @@ from app.matching.scoring import (
 
 def _settings(**overrides: object) -> Settings:
     return Settings(_env_file=None, **overrides)
+
+
+def test_match_bands_use_coverage_thresholds() -> None:
+    assert match_band(60.0) == "strong"
+    assert match_band(59.99) == "moderate"
+    assert match_band(30.0) == "moderate"
+    assert match_band(29.99) == "low"
+    assert match_band(None) == "insufficient_data"
 
 
 def test_score_time_idf_is_clipped_without_mutating_the_raw_value() -> None:

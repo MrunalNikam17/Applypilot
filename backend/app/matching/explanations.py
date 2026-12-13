@@ -216,6 +216,8 @@ async def generate_grounded_explanation_with_source(
 ) -> tuple[str, ExplanationSource]:
     """Generate a grounded explanation and identify whether it came from LLM or template."""
     config = settings or get_settings()
+    if config.public_demo and not config.public_llm_enabled:
+        return _template_explanation(components), "template"
     client = llm_client or LLMClient()
     if not client.is_configured:
         return _template_explanation(components), "template"

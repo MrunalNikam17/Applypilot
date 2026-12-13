@@ -142,7 +142,7 @@ def _blank_pdf() -> bytes:
 
 
 def test_extract_pdf_text_enforces_size_limit() -> None:
-    with pytest.raises(ResumeTooLargeError, match="10 MiB"):
+    with pytest.raises(ResumeTooLargeError, match="5 MB"):
         extract_pdf_text(b"%PDF-" + b"x" * MAX_RESUME_PDF_BYTES)
 
 

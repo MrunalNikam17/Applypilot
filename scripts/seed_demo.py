@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
+import httpx
+import yaml
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -21,6 +24,10 @@ from app.db.models import (
     SkillsTaxonomy,
 )
 from app.db.session import get_session_factory
+from app.ingestion.base import BaseConnector
+from app.ingestion.connectors.ashby import AshbyConnector
+from app.ingestion.connectors.greenhouse import GreenhouseConnector
+from app.ingestion.connectors.lever import LeverConnector
 from app.matching.embeddings import (
     embedding_fingerprint,
     job_embedding_text,
@@ -233,12 +240,120 @@ def seed_demo(db: Session) -> bool:
     return True
 
 
+async def _fetch_real_postings(source: str, limit: int) -> list[Any]:
+    payload = yaml.safe_load(
+        (ROOT / "data" / "companies.yaml").read_text(encoding="utf-8")
+    )
+    companies = payload.get("companies", []) if isinstance(payload, dict) else []
+    postings: list[Any] = []
+    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+        for company in companies:
+            if not isinstance(company, dict):
+                continue
+            ats = str(company.get("ats") or "").strip().casefold()
+            if source != "all" and ats != source:
+                continue
+            name = str(company.get("name") or "").strip()
+            slug = str(company.get("slug") or "").strip()
+            if not name or not slug:
+                continue
+            connector: BaseConnector
+            if ats == "greenhouse":
+                connector = GreenhouseConnector(slug, name)
+            elif ats == "lever":
+                connector = LeverConnector(slug, name)
+            elif ats == "ashby":
+                connector = AshbyConnector(slug, name)
+            else:
+                continue
+            try:
+                normalized = await connector.fetch_normalized(client)
+            except httpx.HTTPError:
+                continue
+            postings.extend(normalized)
+            if len(postings) >= limit:
+                break
+    return postings[:limit]
+
+
+def seed_real_postings(db: Session, *, source: str, limit: int) -> int:
+    """Add at most 500 public postings with original URLs and source labels."""
+    limit = min(max(limit, 1), 500)
+    postings = asyncio.run(_fetch_real_postings(source, limit))
+    profile = db.scalar(
+        select(Profile).where(Profile.user_id == DEFAULT_PROFILE_USER_ID)
+    )
+    if profile is None:
+        seed_demo(db)
+        profile = db.scalar(
+            select(Profile).where(Profile.user_id == DEFAULT_PROFILE_USER_ID)
+        )
+    if profile is None:
+        raise RuntimeError("Fictitious demo profile could not be initialized.")
+
+    added = 0
+    for posting in postings:
+        if db.scalar(
+            select(Job.id).where(
+                Job.source == posting.source,
+                Job.external_id == posting.external_id,
+            )
+        ) is not None:
+            continue
+        job = Job(
+            source=posting.source,
+            external_id=posting.external_id,
+            company=posting.company,
+            title=posting.title,
+            description_raw=posting.description_raw,
+            location=posting.location,
+            is_tech=True,
+            remote_type=posting.remote_type,
+            role_type=posting.role_type,
+            seniority=posting.seniority,
+            domain=posting.domain,
+            min_exp=posting.min_exp,
+            max_exp=posting.max_exp,
+            posted_at=posting.posted_at,
+            url=posting.url,
+            dedupe_hash=posting.dedupe_hash,
+        )
+        db.add(job)
+        added += 1
+    db.commit()
+
+    computations = compute_profile_matches(db, profile)
+    persist_match_computations(db, profile.id, computations)
+    print(
+        f"Real-posting mode loaded {added} postings from {source}; "
+        f"precomputed matches for {len(computations)} TECH jobs."
+    )
+    return added
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--generate-embeddings",
         action="store_true",
         help="Generate the checked-in sample vectors (requires the embedding model).",
+    )
+    parser.add_argument(
+        "--real-postings",
+        action="store_true",
+        help="Load up to 500 public Greenhouse/Lever/Ashby postings.",
+    )
+    parser.add_argument(
+        "--source",
+        choices=["all", "greenhouse", "lever", "ashby"],
+        default="all",
+        help="Limit real-posting seeding to one public ATS source.",
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=500,
+        help="Maximum number of real postings to load (1-500).",
     )
     args = parser.parse_args()
     if args.generate_embeddings:
@@ -247,7 +362,10 @@ def main() -> None:
     factory = get_session_factory()
     with factory() as db:
         try:
-            seed_demo(db)
+            if args.real_postings:
+                seed_real_postings(db, source=args.source, limit=args.limit)
+            else:
+                seed_demo(db)
         except Exception:
             db.rollback()
             raise

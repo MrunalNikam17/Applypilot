@@ -13,7 +13,7 @@ from app.extraction.llm_client import LLMClient, LLMClientError
 from app.extraction.taxonomy import SkillNormalizer
 from app.profile.schema import ProfileSchema, ProfileSkillSchema
 
-MAX_RESUME_PDF_BYTES = 10 * 1024 * 1024
+MAX_RESUME_PDF_BYTES = 5 * 1024 * 1024
 MAX_RESUME_PDF_PAGES = 100
 
 _SECTION_ALIASES: Mapping[str, str] = {
@@ -51,7 +51,7 @@ def extract_pdf_text(pdf_bytes: bytes) -> str:
     if not pdf_bytes:
         raise ResumeParseError("The uploaded PDF is empty.")
     if len(pdf_bytes) > MAX_RESUME_PDF_BYTES:
-        raise ResumeTooLargeError("The PDF exceeds the 10 MiB size limit.")
+        raise ResumeTooLargeError("The PDF exceeds the 5 MB size limit.")
     if not pdf_bytes.startswith(b"%PDF-"):
         raise ResumeParseError("The uploaded content is not a PDF.")
 

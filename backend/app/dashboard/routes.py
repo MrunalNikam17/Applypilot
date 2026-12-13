@@ -74,7 +74,13 @@ def get_dashboard(db: Session = Depends(get_db)) -> DashboardResponse:
         "insufficient_data": 0,
     }
     for match in matches:
-        distribution[match_band(match.score)] += 1
+        distribution[
+            match_band(
+                match.score,
+                strong_threshold=settings.match_strong_band_threshold,
+                moderate_threshold=settings.match_moderate_band_threshold,
+            )
+        ] += 1
     return DashboardResponse(
         total_matches=len(matches),
         band_distribution=DashboardBandDistribution(**distribution),

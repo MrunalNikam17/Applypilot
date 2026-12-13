@@ -26,6 +26,7 @@ from app.db.models import (
 from app.db.session import get_db
 from app.matching.embeddings import embedding_fingerprint, profile_embedding_text
 from app.matching.recompute import run_profile_match_recompute
+from app.matching.routes import _eligibility
 from app.matching.scoring import MatchComputation
 from app.profile.routes import DEFAULT_PROFILE_USER_ID
 
@@ -190,7 +191,7 @@ def test_match_sorted_jobs_accepts_allowlisted_json_filters(
     assert response.json()["items"][0]["eligibility"] == {
         "location_bucket": "india",
         "remote_type": "onsite",
-        "level_fit": 0.95,
+        "level_fit": "Good",
         "min_exp": 1.0,
         "seniority": "junior",
     }
@@ -216,7 +217,7 @@ def test_match_detail_returns_components_explanation_and_suggestions(
     assert payload["eligibility"] == {
         "location_bucket": "india",
         "remote_type": "onsite",
-        "level_fit": 0.95,
+        "level_fit": "Good",
         "min_exp": 1.0,
         "seniority": "junior",
     }
@@ -376,6 +377,34 @@ def test_compute_matches_can_stop_and_resume_by_max_jobs(
     assert response.json()["remaining"] == 1
 
 
+def test_eligibility_is_presented_in_words_and_remote_restrictions() -> None:
+    good = _eligibility(
+        {
+            "location_bucket": "remote",
+            "remote_type": "remote",
+            "level_fit": 0.95,
+            "min_exp": 1.0,
+            "seniority": "junior",
+            "location": "United States",
+        }
+    )
+    us_only = _eligibility(
+        {
+            "location_bucket": "remote",
+            "remote_type": "remote",
+            "level_fit": 0.2,
+            "min_exp": 10.0,
+            "seniority": "staff",
+            "location": "US only",
+        }
+    )
+
+    assert good["level_fit"] == "Good"
+    assert good["remote_type"] == "remote_check_eligibility"
+    assert us_only["level_fit"] == "Unlikely"
+    assert us_only["remote_type"] == "us_only"
+
+
 def test_no_required_skills_returns_null_score_and_reason(
     matching_client: tuple[TestClient, sessionmaker[Session]],
 ) -> None:
@@ -434,7 +463,7 @@ def test_job_detail_returns_posting_match_and_eligibility(
     payload = response.json()
     assert payload["url"] == "https://example.test/jobs/1"
     assert payload["description"] == "Build APIs."
-    assert payload["match_band"] == "moderate"
+    assert payload["match_band"] == "strong"
     assert payload["eligibility"]["location_bucket"] == "india"
     assert payload["explanation"]
 
