@@ -720,3 +720,20 @@
 - Added exact Neon, Render, Netlify, migration, seed, smoke-test, rollback, and redeploy instructions in `docs/DEPLOY.md`.
 - Production startup is configured for public demo defaults, no public profile editing, no public LLM calls, and precomputed embeddings.
 - Validation: Ruff passed; mypy passed (69 source files); pytest passed (238 tests); frontend lint passed; Vitest passed (7 tests); Vite build passed.
+
+### Step 9 - Production smoke test (complete)
+- Added `scripts/smoke_test.py <base-url>`.
+- It checks `/health`, `GET /jobs`, the first `GET /jobs/{id}`, `GET /profile`, and `GET /matches/status`, prints PASS/FAIL per check, and exits non-zero on failure.
+- Validation: Ruff passed; mypy passed (70 source files including the smoke script); pytest passed (238 tests); frontend lint passed; Vitest passed (7 tests); Vite build passed.
+
+### Step 10 - README and public documentation (complete)
+- Added a live-demo URL placeholder and a link to `docs/DEPLOY.md`.
+- Added screenshot capture instructions and kept the existing limitations section intact.
+- Kept the roadmap entry for evidence-backed tailoring and explicit verification.
+- Validation: Ruff passed; mypy passed (70 source files); pytest passed (238 tests); frontend lint passed; Vitest passed (7 tests); Vite build passed.
+
+### Step 11 - Final tests (complete)
+- Added and retained tests for profile-triggered recomputation and stale/running/done status behavior.
+- Added coverage-band threshold tests and word-level eligibility tests.
+- Added public-demo rate-limit, profile-editing, PDF-only, and 5 MB upload-safety tests.
+- Validation: Ruff passed; mypy passed (70 source files); pytest passed (238 tests); frontend lint passed; Vitest passed (7 tests); Vite build passed.

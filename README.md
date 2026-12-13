@@ -1,5 +1,11 @@
 # ApplyPilot
 
+## Live demo
+
+Live demo: **[PLACEHOLDER - add deployed Netlify URL](https://example.com)**
+
+Deployment instructions: [docs/DEPLOY.md](docs/DEPLOY.md)
+
 ApplyPilot is a skill-grounded job search and application tracker. It compares a candidate profile with required job skills, explains the match with evidence, and keeps eligibility separate from skill match. It does not submit applications or claim skills on the candidate's behalf.
 
 ## Architecture
@@ -79,11 +85,16 @@ These are the current required-skill `match_pct` results copied from [docs/eval_
 
 ## Screenshots
 
+To add screenshots:
+
+1. Run the app locally or open the deployed demo.
+2. Sign in is not required.
+3. Capture the search page at `docs/screenshots/search.png`, a job detail at `docs/screenshots/job-detail.png`, and the profile/tracker views at `docs/screenshots/profile.png` and `docs/screenshots/tracker.png`.
+4. Use a 1440x900 browser viewport and avoid real personal information.
+
 > Search page screenshot placeholder — add a capture at `docs/screenshots/search.png`.
-
 > Job detail screenshot placeholder — add a capture at `docs/screenshots/job-detail.png`.
-
-> Profile and tracker screenshot placeholder — add captures at `docs/screenshots/profile.png` and `docs/screenshots/tracker.png`.
+> Profile and tracker screenshot placeholders — add captures at `docs/screenshots/profile.png` and `docs/screenshots/tracker.png`.
 
 ## Limitations
 
@@ -94,8 +105,9 @@ These are the current required-skill `match_pct` results copied from [docs/eval_
 
 ## Roadmap
 
-- Tailoring and verification: evidence-backed resume tailoring with explicit user review.
-- Deployment: production hosting, monitoring, and operational hardening.
+- **Tailoring:** evidence-backed resume and cover-letter tailoring with explicit user review.
+- **Verification:** verify profile claims against evidence records before presenting them for applications.
+- Deployment and monitoring for the public demo.
 
 ## Development checks
 
