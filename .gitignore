@@ -25,3 +25,5 @@ frontend/dist/
 *.sqlite
 logs/
 data/eval_sets/skill_labels.json
+.neon
+node_modules/
