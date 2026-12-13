@@ -11,11 +11,13 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.api.main import create_app
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.db.base import Base
 from app.db.models import (
     Job,
     JobSkill,
+    Match,
+    MatchRecomputeStatus,
     Profile,
     ProfileSkill,
     SkillStats,
@@ -23,6 +25,8 @@ from app.db.models import (
 )
 from app.db.session import get_db
 from app.matching.embeddings import embedding_fingerprint, profile_embedding_text
+from app.matching.recompute import run_profile_match_recompute
+from app.matching.scoring import MatchComputation
 from app.profile.routes import DEFAULT_PROFILE_USER_ID
 
 
@@ -231,6 +235,132 @@ def test_match_detail_requires_a_current_computed_match(
     response = client.get("/jobs/1/match")
 
     assert response.status_code == 404
+
+
+def test_jobs_are_available_as_computing_before_first_match(
+    matching_client: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, _ = matching_client
+
+    response = client.get("/jobs?sort=recent&domain_filter=false")
+
+    assert response.status_code == 200
+    assert response.json()["total"] == 2
+    assert all(item["match_band"] == "computing" for item in response.json()["items"])
+    assert all(item["reason"] == "computing" for item in response.json()["items"])
+
+
+def test_profile_update_schedules_and_completes_match_recompute(
+    matching_client: tuple[TestClient, sessionmaker[Session]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.matching.recompute as recompute
+
+    client, factory = matching_client
+    original_compute = recompute.compute_profile_matches
+    compute_calls = 0
+
+    def count_compute(
+        db: Session,
+        profile: Profile,
+        *,
+        settings: Settings | None = None,
+        job_ids: set[int] | None = None,
+    ) -> list[MatchComputation]:
+        nonlocal compute_calls
+        compute_calls += 1
+        return original_compute(
+            db,
+            profile,
+            settings=settings,
+            job_ids=job_ids,
+        )
+
+    monkeypatch.setattr(recompute, "compute_profile_matches", count_compute)
+
+    profile_payload = {
+        "education": [],
+        "experience": [],
+        "projects": [],
+        "sections": {},
+        "skills": [
+            {
+                "canonical": "Python",
+                "source_terms": ["py"],
+                "evidence_refs": [],
+                "verification_status": "unverified",
+            }
+        ],
+    }
+    response = client.put("/profile", json=profile_payload)
+    repeated = client.put("/profile", json=profile_payload)
+
+    assert response.status_code == 200
+    assert repeated.status_code == 200
+    assert client.get("/matches/status").json()["state"] == "done"
+    assert compute_calls == 1
+    with factory() as db:
+        profile = db.query(Profile).filter_by(user_id=DEFAULT_PROFILE_USER_ID).one()
+        assert db.query(ProfileSkill).filter_by(profile_id=profile.id).count() == 1
+        assert db.query(Match).filter_by(profile_id=profile.id).count() == 2
+
+
+def test_match_status_reports_running_then_done(
+    matching_client: tuple[TestClient, sessionmaker[Session]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.matching.routes as matching_routes
+
+    client, factory = matching_client
+    monkeypatch.setattr(matching_routes, "run_profile_match_recompute", lambda *_args: None)
+
+    scheduled = client.post("/matches/recompute")
+
+    assert scheduled.status_code == 202
+    assert scheduled.json()["state"] == "running"
+    assert client.get("/matches/status").json()["state"] == "running"
+    with factory() as db:
+        profile = db.query(Profile).filter_by(user_id=DEFAULT_PROFILE_USER_ID).one()
+        status = db.query(MatchRecomputeStatus).one()
+        run_profile_match_recompute(profile.id, db.get_bind(), status.run_id)
+    assert client.get("/matches/status").json()["state"] == "done"
+
+
+def test_jobs_keep_stale_matches_visible_during_profile_recompute(
+    matching_client: tuple[TestClient, sessionmaker[Session]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.profile.routes as profile_routes
+
+    client, _ = matching_client
+    assert client.post("/matches/compute").status_code == 200
+    monkeypatch.setattr(profile_routes, "run_profile_match_recompute", lambda *_args: None)
+
+    update = client.put(
+        "/profile",
+        json={
+            "education": [],
+            "experience": [],
+            "projects": [],
+            "sections": {},
+            "skills": [
+                {
+                    "canonical": "Go",
+                    "source_terms": [],
+                    "evidence_refs": [],
+                    "verification_status": "unverified",
+                }
+            ],
+        },
+    )
+    jobs = client.get("/jobs?sort=recent&domain_filter=false")
+
+    assert update.status_code == 200
+    assert client.get("/matches/status").json()["state"] == "running"
+    assert jobs.status_code == 200
+    assert jobs.json()["total"] == 2
+    assert all(item["is_stale"] for item in jobs.json()["items"])
+    assert any(item["match_pct"] is not None for item in jobs.json()["items"])
 
 
 def test_compute_matches_can_stop_and_resume_by_max_jobs(

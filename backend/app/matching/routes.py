@@ -7,21 +7,28 @@ import time
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.db.models import Job, Match, Profile, SkillsTaxonomy
+from app.db.models import Job, Match, MatchRecomputeStatus, Profile, SkillsTaxonomy
 from app.db.session import get_db
 from app.matching.explanations import get_or_generate_match_explanation
-from app.matching.filters import build_hard_filters
+from app.matching.filters import build_hard_filters, classify_job_location
 from app.matching.improvement import improve_match
 from app.matching.presentation import MatchBand, match_band
+from app.matching.recompute import (
+    get_background_engine,
+    run_profile_match_recompute,
+    schedule_match_recompute,
+)
 from app.matching.scoring import (
+    compute_level_fit,
     compute_profile_matches,
     effective_weights_version,
+    job_content_hashes,
     persist_match_computations,
     profile_hash_for,
 )
@@ -53,12 +60,13 @@ class MatchSummary(BaseModel):
     location: str | None
     match_pct: float | None
     match_band: MatchBand
-    reason: Literal["insufficient_data"] | None
+    reason: Literal["insufficient_data", "computing"] | None
+    is_stale: bool
     eligibility: dict[str, str | float | None]
     bonus_skills_matched: list[str]
     required_skills_total: int
     required_skills_matched: int
-    computed_at: datetime
+    computed_at: datetime | None
 
 
 class MatchListResponse(BaseModel):
@@ -78,6 +86,13 @@ class MatchComputeResponse(BaseModel):
     total_time_seconds: float
 
 
+class MatchStatusResponse(BaseModel):
+    state: Literal["idle", "running", "done", "failed"]
+    processed: int
+    total: int
+    started_at: datetime | None
+
+
 class MatchBreakdownResponse(BaseModel):
     job_id: int
     title: str
@@ -86,7 +101,8 @@ class MatchBreakdownResponse(BaseModel):
     url: str
     match_pct: float | None
     match_band: MatchBand
-    reason: Literal["insufficient_data"] | None
+    reason: Literal["insufficient_data", "computing"] | None
+    is_stale: bool
     weights_version: str
     profile_hash: str
     computed_at: datetime
@@ -145,6 +161,19 @@ def _eligibility(components: dict[str, Any]) -> dict[str, str | float | None]:
         "level_fit": round(float(components["level_fit"]), 4),
         "min_exp": components["min_exp"],
         "seniority": components["seniority"],
+    }
+
+
+def _eligibility_for_job(
+    job: Job,
+    settings: Settings,
+) -> dict[str, str | float | None]:
+    return {
+        "location_bucket": classify_job_location(job.location, job.remote_type),
+        "remote_type": job.remote_type,
+        "level_fit": round(compute_level_fit(job, settings), 4),
+        "min_exp": job.min_exp,
+        "seniority": job.seniority,
     }
 
 
@@ -207,13 +236,11 @@ def post_compute_matches(
     started = time.perf_counter()
     profile = _local_profile(db)
     settings = get_settings()
-    try:
-        computations = compute_profile_matches(db, profile, settings=settings)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-    total_jobs = len(computations)
-    if not computations:
+    jobs = db.scalars(
+        select(Job).where(Job.is_tech.is_(True)).order_by(Job.id)
+    ).all()
+    total_jobs = len(jobs)
+    if not jobs:
         return MatchComputeResponse(
             total_jobs=0,
             processed=0,
@@ -224,30 +251,40 @@ def post_compute_matches(
             total_time_seconds=round(time.perf_counter() - started, 3),
         )
 
-    profile_hash = computations[0].profile_hash
-    weights_version = computations[0].weights_version
-    candidate_set_hash = str(computations[0].components["candidate_set_hash"])
+    profile_hash = profile_hash_for(db, profile)
+    weights_version = effective_weights_version(settings)
+    content_hashes = job_content_hashes(db, jobs)
     cached_job_ids: set[int] = set()
     if not force:
         rows = db.scalars(
             select(Match).where(
                 Match.profile_id == profile.id,
-                Match.profile_hash == profile_hash,
-                Match.weights_version == weights_version,
             )
         ).all()
+        rows_by_job = {row.job_id: row for row in rows}
         cached_job_ids = {
-            row.job_id
-            for row in rows
-            if row.components_json.get("candidate_set_hash") == candidate_set_hash
+            job.id
+            for job in jobs
+            if (
+                (row := rows_by_job.get(job.id)) is not None
+                and row.profile_hash == profile_hash
+                and row.weights_version == weights_version
+                and row.components_json.get("job_content_hash") == content_hashes[job.id]
+            )
         }
 
-    pending = [
-        item for item in computations
-        if force or item.job_id not in cached_job_ids
-    ]
+    pending_job_ids = [job.id for job in jobs if job.id not in cached_job_ids]
     if max_jobs is not None:
-        pending = pending[:max_jobs]
+        pending_job_ids = pending_job_ids[:max_jobs]
+    try:
+        pending = compute_profile_matches(
+            db,
+            profile,
+            settings=settings,
+            job_ids=set(pending_job_ids),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     processed = 0
     for offset in range(0, len(pending), batch_size):
         batch = pending[offset : offset + batch_size]
@@ -277,6 +314,52 @@ def post_compute_matches(
     )
 
 
+@router.get("/matches/status", response_model=MatchStatusResponse)
+def get_match_status(db: Session = Depends(get_db)) -> MatchStatusResponse:
+    status = db.get(MatchRecomputeStatus, 1)
+    if status is None:
+        return MatchStatusResponse(
+            state="idle",
+            processed=0,
+            total=0,
+            started_at=None,
+        )
+    return MatchStatusResponse(
+        state=status.state,
+        processed=status.processed,
+        total=status.total,
+        started_at=status.started_at,
+    )
+
+
+@router.post(
+    "/matches/recompute",
+    response_model=MatchStatusResponse,
+    status_code=202,
+)
+def post_recompute_matches(
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> MatchStatusResponse:
+    profile = _local_profile(db)
+    run_id = schedule_match_recompute(db, profile.id)
+    background_tasks.add_task(
+        run_profile_match_recompute,
+        profile.id,
+        get_background_engine(db),
+        run_id,
+    )
+    status = db.get(MatchRecomputeStatus, 1)
+    if status is None:
+        raise RuntimeError("Recomputation status was not persisted.")
+    return MatchStatusResponse(
+        state=status.state,
+        processed=status.processed,
+        total=status.total,
+        started_at=status.started_at,
+    )
+
+
 @router.get("/jobs", response_model=MatchListResponse)
 def get_jobs(
     db: Session = Depends(get_db),
@@ -300,7 +383,7 @@ def get_jobs(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> MatchListResponse:
-    """Search current TECH matches with filters and match/recent sorting."""
+    """Search TECH jobs and include their latest score while matches are refreshed."""
     parsed_filters: JobListFilters | None = None
     if filters is not None:
         try:
@@ -324,12 +407,12 @@ def get_jobs(
     settings = _settings_with_filters(settings, parsed_filters)
     weights_version = effective_weights_version(settings)
     match_query = (
-        select(Match, Job)
-        .join(Job, Job.id == Match.job_id)
+        select(Job, Match)
+        .outerjoin(
+            Match,
+            and_(Match.job_id == Job.id, Match.profile_id == profile.id),
+        )
         .where(
-            Match.profile_id == profile.id,
-            Match.profile_hash == profile_hash,
-            Match.weights_version == weights_version,
             *build_hard_filters(
                 settings,
                 location_bucket=location_bucket,
@@ -357,29 +440,59 @@ def get_jobs(
         )
         or 0
     )
+    has_any_matches = bool(
+        db.scalar(
+            select(func.count(Match.id)).where(Match.profile_id == profile.id)
+        )
+    )
     ordering = (
-        (Match.score.desc().nullslast(), Job.id)
-        if sort == "match"
+        (Match.score.desc().nullslast(), Job.posted_at.desc().nullslast(), Job.id)
+        if sort == "match" and has_any_matches
         else (Job.posted_at.desc().nullslast(), Job.id.desc())
     )
     rows = db.execute(match_query.order_by(*ordering).limit(limit).offset(offset)).all()
-    items = [
-        MatchSummary(
-            job_id=match.job_id,
-            title=job.title,
-            company=job.company,
-            location=job.location,
-            match_pct=match.score,
-            match_band=match_band(match.score),
-            reason="insufficient_data" if match.score is None else None,
-            eligibility=_eligibility(match.components_json),
-            bonus_skills_matched=_bonus_skills(match.components_json),
-            required_skills_total=_required_skill_counts(match.components_json)[0],
-            required_skills_matched=_required_skill_counts(match.components_json)[1],
-            computed_at=match.computed_at,
+    items = []
+    for job, match in rows:
+        is_stale = match is not None and (
+            match.profile_hash != profile_hash
+            or match.weights_version != weights_version
         )
-        for match, job in rows
-    ]
+        required_total, required_matched = (
+            _required_skill_counts(match.components_json)
+            if match is not None
+            else (0, 0)
+        )
+        items.append(
+            MatchSummary(
+                job_id=job.id,
+                title=job.title,
+                company=job.company,
+                location=job.location,
+                match_pct=match.score if match is not None else None,
+                match_band=(
+                    match_band(match.score) if match is not None else "computing"
+                ),
+                reason=(
+                    "insufficient_data"
+                    if match is not None and match.score is None
+                    else "computing"
+                    if match is None
+                    else None
+                ),
+                is_stale=is_stale,
+                eligibility=(
+                    _eligibility(match.components_json)
+                    if match is not None
+                    else _eligibility_for_job(job, settings)
+                ),
+                bonus_skills_matched=(
+                    _bonus_skills(match.components_json) if match is not None else []
+                ),
+                required_skills_total=required_total,
+                required_skills_matched=required_matched,
+                computed_at=match.computed_at if match is not None else None,
+            )
+        )
     return MatchListResponse(items=items, total=total, limit=limit, offset=offset)
 
 
@@ -399,8 +512,6 @@ async def get_job_detail(
         .where(
             Match.profile_id == profile.id,
             Match.job_id == job_id,
-            Match.profile_hash == profile_hash,
-            Match.weights_version == weights_version,
         )
     ).first()
     if row is None:
@@ -409,6 +520,10 @@ async def get_job_detail(
             detail="No current match found; compute matches before requesting a breakdown.",
         )
     match, job = row
+    is_stale = (
+        match.profile_hash != profile_hash
+        or match.weights_version != weights_version
+    )
     taxonomy_rows = db.scalars(select(SkillsTaxonomy)).all()
     taxonomy = {entry.canonical: entry for entry in taxonomy_rows}
     explanation = await get_or_generate_match_explanation(
@@ -433,6 +548,7 @@ async def get_job_detail(
         match_pct=match.score,
         match_band=match_band(match.score),
         reason="insufficient_data" if match.score is None else None,
+        is_stale=is_stale,
         weights_version=match.weights_version,
         profile_hash=match.profile_hash,
         computed_at=match.computed_at,
@@ -461,6 +577,7 @@ async def get_job_match(
         match_pct=detail.match_pct,
         match_band=detail.match_band,
         reason=detail.reason,
+        is_stale=detail.is_stale,
         weights_version=detail.weights_version,
         profile_hash=detail.profile_hash,
         computed_at=detail.computed_at,

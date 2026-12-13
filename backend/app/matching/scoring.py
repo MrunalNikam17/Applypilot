@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -569,13 +569,66 @@ def _candidate_set_hash(
     return digest.hexdigest()
 
 
+def _job_content_hash(job: Job, skill_rows: Sequence[JobSkill]) -> str:
+    """Hash the fields that can affect this job's stored match."""
+    content = {
+        "source": job.source,
+        "external_id": job.external_id,
+        "company": job.company,
+        "title": job.title,
+        "description_raw": job.description_raw,
+        "location": job.location,
+        "is_tech": job.is_tech,
+        "remote_type": job.remote_type,
+        "role_type": job.role_type,
+        "seniority": job.seniority,
+        "domain": job.domain,
+        "min_exp": job.min_exp,
+        "max_exp": job.max_exp,
+        "posted_at": job.posted_at.isoformat() if job.posted_at else None,
+        "url": job.url,
+        "embedding_hash": job.embedding_hash,
+        "skills": [
+            {
+                "canonical": row.skill_canonical,
+                "required": row.required,
+                "source": row.source,
+            }
+            for row in sorted(
+                skill_rows,
+                key=lambda item: (item.skill_canonical, item.source, item.required),
+            )
+        ],
+    }
+    serialized = json.dumps(content, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(serialized.encode()).hexdigest()
+
+
+def job_content_hashes(db: Session, jobs: Sequence[Job]) -> dict[int, str]:
+    """Compute stable per-job input hashes without loading or scoring embeddings."""
+    job_ids = [job.id for job in jobs]
+    skill_rows = (
+        db.scalars(select(JobSkill).where(JobSkill.job_id.in_(job_ids))).all()
+        if job_ids
+        else []
+    )
+    skills_by_job: dict[int, list[JobSkill]] = {}
+    for row in skill_rows:
+        skills_by_job.setdefault(row.job_id, []).append(row)
+    return {
+        job.id: _job_content_hash(job, skills_by_job.get(job.id, []))
+        for job in jobs
+    }
+
+
 def compute_profile_matches(
     db: Session,
     profile: Profile,
     *,
     settings: Settings | None = None,
+    job_ids: set[int] | None = None,
 ) -> list[MatchComputation]:
-    """Compute all components and scores for every TECH job."""
+    """Compute components for selected TECH jobs, while preserving corpus semantics."""
     config = settings or get_settings()
     jobs = db.scalars(
         select(Job).where(Job.is_tech.is_(True)).order_by(Job.id)
@@ -583,10 +636,10 @@ def compute_profile_matches(
     if not jobs:
         return []
 
-    job_ids = [job.id for job in jobs]
+    all_job_ids = [job.id for job in jobs]
     skill_rows = db.scalars(
         select(JobSkill)
-        .where(JobSkill.job_id.in_(job_ids))
+        .where(JobSkill.job_id.in_(all_job_ids))
         .order_by(JobSkill.job_id, JobSkill.skill_canonical, JobSkill.source)
     ).all()
     profile_skill_rows = db.scalars(
@@ -613,8 +666,12 @@ def compute_profile_matches(
     expected_profile_fingerprint = embedding_fingerprint(
         config.embedding_model, profile_embedding_text(profile)
     )
-    if profile.embedding is None or profile.embedding_hash != expected_profile_fingerprint:
-        raise ValueError("Profile embedding is missing or stale; run scripts/embed_data.py.")
+    profile_vector = (
+        profile.embedding
+        if profile.embedding is not None
+        and profile.embedding_hash == expected_profile_fingerprint
+        else None
+    )
 
     project_vectors: dict[str, Sequence[float]] = {}
     project_rows = db.scalars(
@@ -630,13 +687,10 @@ def compute_profile_matches(
             config.embedding_model, profile_project_text(project)
         )
         if (
-            project_embedding_row is None
-            or project_embedding_row.embedding_hash != expected_hash
+            project_embedding_row is not None
+            and project_embedding_row.embedding_hash == expected_hash
         ):
-            raise ValueError(
-                "A profile project embedding is missing or stale; run scripts/embed_data.py."
-            )
-        project_vectors[project_id] = project_embedding_row.embedding
+            project_vectors[project_id] = project_embedding_row.embedding
 
     grouped_skills: dict[int, dict[str, bool]] = {}
     for skill_row in skill_rows:
@@ -650,15 +704,19 @@ def compute_profile_matches(
     best_projects: dict[int, str | None] = {}
     for job in jobs:
         similarity, best_project_id = _semantic_similarity(
-            job, profile.embedding, project_vectors
+            job, profile_vector, project_vectors
         )
         raw_semantic[job.id] = similarity
         best_projects[job.id] = best_project_id
     semantic_fit_by_job = normalize_semantic_scores(raw_semantic)
     profile_hash = _profile_hash(profile, profile_skill_rows)
+    content_hashes = job_content_hashes(db, jobs)
     computations: list[MatchComputation] = []
 
-    for job in jobs:
+    selected_jobs = jobs if job_ids is None else [
+        job for job in jobs if job.id in job_ids
+    ]
+    for job in selected_jobs:
         skill_status = grouped_skills.get(job.id, {})
         required = sorted(skill for skill, is_required in skill_status.items() if is_required)
         nice_to_have = sorted(
@@ -696,6 +754,7 @@ def compute_profile_matches(
             "company": job.company,
             "location": job.location,
             "candidate_set_hash": candidate_hash,
+            "job_content_hash": content_hashes[job.id],
         }
         score = calculate_match_score(components, config)
         computations.append(
@@ -716,6 +775,8 @@ def persist_match_computations(
     computations: Sequence[MatchComputation],
     *,
     batch_size: int = 100,
+    commit: bool = True,
+    progress_callback: Callable[[int], None] | None = None,
 ) -> int:
     """Upsert component scores in bounded commits, preserving only valid explanations."""
     if not computations:
@@ -761,5 +822,10 @@ def persist_match_computations(
                 if not cache_valid:
                     row.explanation = ""
                     row.explanation_source = None
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
+        if progress_callback is not None:
+            progress_callback(min(offset + len(batch), len(computations)))
     return len(computations)

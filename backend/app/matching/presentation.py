@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-MatchBand = Literal["strong", "moderate", "low", "insufficient_data"]
+MatchBand = Literal["strong", "moderate", "low", "insufficient_data", "computing"]
 
 
 def match_band(match_pct: float | None) -> MatchBand:

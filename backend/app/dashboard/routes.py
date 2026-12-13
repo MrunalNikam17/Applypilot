@@ -28,6 +28,7 @@ class DashboardBandDistribution(BaseModel):
 class DashboardResponse(BaseModel):
     total_matches: int
     band_distribution: DashboardBandDistribution
+    is_stale: bool
 
 
 class SkillGapItem(BaseModel):
@@ -52,21 +53,20 @@ def _profile(db: Session) -> Profile:
 
 
 def _current_matches(db: Session, profile: Profile) -> list[Match]:
-    settings = get_settings()
     return list(db.scalars(
         select(Match)
-        .where(
-            Match.profile_id == profile.id,
-            Match.profile_hash == profile_hash_for(db, profile),
-            Match.weights_version == effective_weights_version(settings),
-        )
+        .where(Match.profile_id == profile.id)
         .order_by(Match.score.desc().nullslast(), Match.job_id)
     ).all())
 
 
 @router.get("/dashboard", response_model=DashboardResponse)
 def get_dashboard(db: Session = Depends(get_db)) -> DashboardResponse:
-    matches = _current_matches(db, _profile(db))
+    profile = _profile(db)
+    matches = _current_matches(db, profile)
+    settings = get_settings()
+    current_hash = profile_hash_for(db, profile)
+    weights_version = effective_weights_version(settings)
     distribution: dict[MatchBand, int] = {
         "strong": 0,
         "moderate": 0,
@@ -78,6 +78,11 @@ def get_dashboard(db: Session = Depends(get_db)) -> DashboardResponse:
     return DashboardResponse(
         total_matches=len(matches),
         band_distribution=DashboardBandDistribution(**distribution),
+        is_stale=any(
+            match.profile_hash != current_hash
+            or match.weights_version != weights_version
+            for match in matches
+        ),
     )
 
 

@@ -650,3 +650,18 @@
 ### Step 7 - README and stop (complete)
 - Replaced the setup guide with local Compose instructions, Mermaid architecture, screenshot placeholders, evaluation tables copied from `docs/eval_results.md`, requested limitations, and the tailoring/verification and deployment roadmap.
 - Stopped after README; no Phase 4 work and no label, frozen-set, relabel, or extraction-labeling changes.
+
+## Profile-save match recomputation fix
+### Step 1 - Background recomputation and API status (complete)
+- Profile JSON saves and resume uploads now synchronize profile skills, mark recomputation as running, and schedule background match updates.
+- Added persisted recomputation state/progress with a generation token, and skip checks based on profile hash, job-content hash, and weights version. New match rows publish atomically so prior results remain available during work.
+- `/matches/status` reports state/progress; `/matches/recompute` retries failed work. `/jobs` now returns recent jobs with a `computing` band before the first match exists, and serves stale matches with an `is_stale` indicator during updates. Dashboard summaries retain stale matches as well.
+- Added API tests for automatic profile-triggered recomputation, running-to-done status, stale results during recomputation, and browsing before the first match.
+
+### Step 2 - UI progress and safe errors (complete)
+- Added status polling, a progress banner with processed/total counts, stale-result dimming, a retry action, and a distinct “Computing...” badge.
+- API failures now use friendly messages rather than displaying backend error details. Added frontend tests for computing presentation and backend/network error sanitization.
+
+### Step 3 - Validation (complete)
+- Ruff passed; mypy passed (69 source files); pytest passed (233 tests).
+- Frontend TypeScript lint passed; Vitest passed (7 tests); Vite production build passed.

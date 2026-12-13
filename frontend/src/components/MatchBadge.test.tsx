@@ -24,6 +24,16 @@ describe("MatchBadge", () => {
     );
   });
 
+  it("shows a computing state without displaying a score", () => {
+    render(<MatchBadge band="computing" percentage={null} reason="computing" />);
+
+    expect(screen.getByText("Computing...")).toBeInTheDocument();
+    expect(screen.getByLabelText("Skill match: Computing...")).toHaveAttribute(
+      "title",
+      "Your skill match is being updated.",
+    );
+  });
+
   it.each([
     ["moderate", 48, "Moderate"],
     ["low", 18, "Low"],

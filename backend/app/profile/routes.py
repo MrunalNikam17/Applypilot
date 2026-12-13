@@ -1,13 +1,18 @@
 """GET and PUT endpoints for the local candidate profile."""
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.db.models import Profile
+from app.db.models import Profile, ProfileSkill
 from app.db.session import get_db
 from app.extraction.llm_client import LLMClient
+from app.matching.recompute import (
+    get_background_engine,
+    run_profile_match_recompute,
+    schedule_match_recompute,
+)
 from app.profile.parser import (
     MAX_RESUME_PDF_BYTES,
     ProfileParseError,
@@ -49,16 +54,18 @@ def get_profile(db: Session = Depends(get_db)) -> ProfileSchema:
 @router.post("/resume", response_model=ProfileSchema)
 async def upload_profile_resume(
     request: Request,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     use_llm: bool = Query(default=False),
 ) -> ProfileSchema:
     """Parse and save a text-based PDF resume for later editing."""
-    return await put_profile(request, db, use_llm)
+    return await put_profile(request, background_tasks, db, use_llm)
 
 
 @router.put("", response_model=ProfileSchema)
 async def put_profile(
     request: Request,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     use_llm: bool = Query(default=False),
 ) -> ProfileSchema:
@@ -109,5 +116,23 @@ async def put_profile(
     else:
         profile.raw_resume_text = raw_resume_text
         profile.parsed_json = profile_data.model_dump(mode="json")
-    db.commit()
+    db.flush()
+    db.execute(delete(ProfileSkill).where(ProfileSkill.profile_id == profile.id))
+    for skill in {item.canonical: item for item in profile_data.skills}.values():
+        db.add(
+            ProfileSkill(
+                profile_id=profile.id,
+                skill_canonical=skill.canonical,
+                level="unassessed",
+                evidence_refs=skill.evidence_refs,
+            )
+        )
+    db.flush()
+    run_id = schedule_match_recompute(db, profile.id)
+    background_tasks.add_task(
+        run_profile_match_recompute,
+        profile.id,
+        get_background_engine(db),
+        run_id,
+    )
     return profile_data

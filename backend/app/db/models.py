@@ -258,6 +258,19 @@ class Match(Base):
     )
 
 
+class MatchRecomputeStatus(Base):
+    """Singleton progress record for profile-triggered match recomputation."""
+
+    __tablename__ = "match_recompute_status"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default="idle")
+    processed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Application(Base):
     """Candidate application tracker entry and tailored artifacts."""
 

@@ -15,6 +15,7 @@ from app.db.models import (  # noqa: F401
     JobSkill,
     Label,
     Match,
+    MatchRecomputeStatus,
     Profile,
     ProfileSkill,
     SkillStats,

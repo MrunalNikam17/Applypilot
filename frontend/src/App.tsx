@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
   type Application,
@@ -6,6 +6,7 @@ import {
   type DashboardData,
   type JobDetail,
   type JobSummary,
+  type MatchStatus,
   type Profile,
   type SkillGap,
 } from "./api";
@@ -55,6 +56,7 @@ function App() {
   const [selected, setSelected] = useState<JobDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
+  const [failedDetailId, setFailedDetailId] = useState<number | null>(null);
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [gaps, setGaps] = useState<SkillGap[]>([]);
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -62,7 +64,16 @@ function App() {
   const [applications, setApplications] = useState<Application[]>([]);
   const [trackerFilter, setTrackerFilter] = useState("");
   const [pageError, setPageError] = useState("");
+  const [pageRefresh, setPageRefresh] = useState(0);
   const [notice, setNotice] = useState("");
+  const [matchStatus, setMatchStatus] = useState<MatchStatus>({
+    state: "idle",
+    processed: 0,
+    total: 0,
+    started_at: null,
+  });
+  const [matchStatusError, setMatchStatusError] = useState("");
+  const previousMatchState = useRef<MatchStatus["state"]>("idle");
 
   const loadJobs = useCallback(async () => {
     setLoadingJobs(true);
@@ -90,6 +101,28 @@ function App() {
 
   useEffect(() => { void loadJobs(); }, [loadJobs]);
 
+  const pollMatchStatus = useCallback(async () => {
+    try {
+      setMatchStatus(await api<MatchStatus>("/matches/status"));
+      setMatchStatusError("");
+    } catch {
+      setMatchStatusError("Unable to check match updates right now.");
+    }
+  }, []);
+
+  useEffect(() => {
+    void pollMatchStatus();
+    const timer = window.setInterval(() => void pollMatchStatus(), 1500);
+    return () => window.clearInterval(timer);
+  }, [pollMatchStatus]);
+
+  useEffect(() => {
+    if (previousMatchState.current === "running" && matchStatus.state === "done") {
+      void loadJobs();
+    }
+    previousMatchState.current = matchStatus.state;
+  }, [loadJobs, matchStatus.state]);
+
   const openJob = async (id: number) => {
     setSelected(null);
     setDetailError("");
@@ -97,7 +130,9 @@ function App() {
     setPage("search");
     try {
       setSelected(await api<JobDetail>(`/jobs/${id}`));
+      setFailedDetailId(null);
     } catch (error) {
+      setFailedDetailId(id);
       setDetailError(error instanceof Error ? error.message : "Could not load job detail.");
     } finally {
       setDetailLoading(false);
@@ -123,7 +158,16 @@ function App() {
       api<{ items: Application[] }>(`/applications${filter}`).then((result) => setApplications(result.items))
         .catch((error: unknown) => setPageError(error instanceof Error ? error.message : "Could not load applications."));
     }
-  }, [page, trackerFilter]);
+  }, [matchStatus.state, page, pageRefresh, trackerFilter]);
+
+  const retryMatchRecompute = async () => {
+    try {
+      setMatchStatus(await api<MatchStatus>("/matches/recompute", { method: "POST" }));
+      setMatchStatusError("");
+    } catch (error) {
+      setMatchStatusError(error instanceof Error ? error.message : "Unable to update matches. Please try again.");
+    }
+  };
 
   const saveApplication = async (jobId: number) => {
     try {
@@ -181,6 +225,7 @@ function App() {
       });
       setProfile(saved);
       setNotice("Profile updated.");
+      void pollMatchStatus();
     } catch (error) {
       setProfileError(error instanceof Error ? error.message : "Could not save profile.");
     }
@@ -197,6 +242,7 @@ function App() {
       });
       setProfile(parsed);
       setNotice("Resume parsed. Review and save your profile.");
+      void pollMatchStatus();
     } catch (error) {
       setProfileError(error instanceof Error ? error.message : "Could not parse resume.");
     }
@@ -215,6 +261,15 @@ function App() {
       </nav>
       <span className="avatar">M</span>
     </header>
+
+    {matchStatus.state === "running" && <div className="match-progress" role="status">
+      <strong>Updating your matches...</strong>
+      <span>{matchStatus.processed.toLocaleString()} / {matchStatus.total.toLocaleString()}</span>
+    </div>}
+    {(matchStatus.state === "failed" || matchStatusError) && <div className="match-progress failed" role="alert">
+      <span>{matchStatusError || "Match updates did not finish."}</span>
+      <button className="button secondary" onClick={() => void retryMatchRecompute()}>Retry</button>
+    </div>}
 
     {notice && <div className="toast" role="status"><span>{notice}</span><button aria-label="Dismiss" onClick={() => setNotice("")}>×</button></div>}
 
@@ -247,14 +302,16 @@ function App() {
           {selected && <button className="button secondary" onClick={() => setSelected(null)}>← Back to results</button>}
         </div>
         {detailLoading && <div className="detail-card"><div className="skeleton-card" /></div>}
-        {detailError && <ErrorMessage message={detailError} />}
+        {detailError && <ErrorMessage message={detailError} retry={() => {
+          if (failedDetailId !== null) void openJob(failedDetailId);
+        }} />}
         {selected ? <JobDetailView detail={selected} onSave={() => void saveApplication(selected.job_id)} /> :
-          loadingJobs ? <Skeletons /> : jobError ? <ErrorMessage message={jobError} retry={() => void loadJobs()} /> : jobs.length === 0 ?
+          loadingJobs && jobs.length === 0 ? <Skeletons /> : jobError ? <ErrorMessage message={jobError} retry={() => void loadJobs()} /> : jobs.length === 0 ?
             <div className="empty-state"><div className="empty-icon">⌕</div><h3>No roles found</h3><p>Try changing your search or filters to see more opportunities.</p><button className="button secondary" onClick={() => { setQuery(""); setLocation(""); setRemote(""); setSeniority(""); }}>Clear filters</button></div> :
             <div className="job-layout"><div className="job-list">{jobs.map((job) =>
-              <article className="job-card" key={job.job_id} onClick={() => void openJob(job.job_id)} tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter") void openJob(job.job_id); }}>
+              <article className={`job-card ${job.is_stale ? "stale" : ""}`} key={job.job_id} aria-busy={matchStatus.state === "running"} onClick={() => void openJob(job.job_id)} tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter") void openJob(job.job_id); }}>
                 <div className="company-avatar">{job.company.slice(0, 1).toUpperCase()}</div>
-                <div className="job-card-main"><div className="job-title-row"><h3>{job.title}</h3><MatchBadge band={job.match_band} percentage={job.match_pct} /></div>
+                <div className="job-card-main"><div className="job-title-row"><h3>{job.title}</h3><MatchBadge band={job.match_band} percentage={job.match_pct} reason={job.reason} /></div>
                   <p className="company-line">{job.company} <span>·</span> {job.location || "Location not listed"}</p>
                   <EligibilityChips eligibility={job.eligibility} />
                   <div className="job-footer"><span className="required-count">{job.required_skills_matched} of {job.required_skills_total} required skills</span>
@@ -272,14 +329,15 @@ function App() {
 
       {page === "dashboard" && <section className="page-section">
         <div className="page-title"><div className="eyebrow">YOUR MOMENTUM</div><h1>Dashboard</h1><p>A snapshot of your matches and the skills employers ask for.</p></div>
-        {pageError ? <ErrorMessage message={pageError} /> : !dashboard ? <Skeletons /> : <>
-          <div className="metric-grid">
+        {pageError ? <ErrorMessage message={pageError} retry={() => setPageRefresh((value) => value + 1)} /> : !dashboard ? <Skeletons /> : <>
+          {dashboard.is_stale && <p className="stale-note">Showing previous match results while your profile updates.</p>}
+          <div className={`metric-grid ${dashboard.is_stale ? "stale" : ""}`}>
             <MetricCard label="Current matches" value={dashboard.total_matches} hint="Jobs scored for your profile" />
             <MetricCard label="Strong skill matches" value={dashboard.band_distribution.strong} hint="Required skills align closely" />
             <MetricCard label="Moderate matches" value={dashboard.band_distribution.moderate} hint="Some required skills align" />
             <MetricCard label="Not enough data" value={dashboard.band_distribution.insufficient_data} hint="No required skills extracted" />
           </div>
-          <div className="content-card"><h2>Most requested missing skills</h2><p className="muted">Ranked by demand across your top matches. Suggestions never ask you to claim a skill you don't have.</p>
+          <div className={`content-card ${dashboard.is_stale ? "stale" : ""}`}><h2>Most requested missing skills</h2><p className="muted">Ranked by demand across your top matches. Suggestions never ask you to claim a skill you don't have.</p>
             {gaps.length === 0 ? <EmptyLine text="No skill gaps to show yet." /> : <div className="gap-list">{gaps.map((gap) =>
               <div className="gap-row" key={gap.canonical}><div><strong>{gap.canonical}</strong><p>{gap.suggestion}</p></div><span className="demand-pill">Requested in {gap.demand} roles</span></div>)}</div>}
           </div>
@@ -314,7 +372,7 @@ function App() {
       {page === "tracker" && <section className="page-section">
         <div className="page-title"><div className="eyebrow">KEEP IT ORGANIZED</div><h1>Application tracker</h1><p>Save roles and keep notes on every application.</p></div>
         <div className="filter-toolbar"><span>{applications.length} tracked roles</span><select aria-label="Filter application status" value={trackerFilter} onChange={(event) => setTrackerFilter(event.target.value)}><option value="">All statuses</option>{statuses.map((status) => <option key={status} value={status}>{status}</option>)}</select></div>
-        {pageError ? <ErrorMessage message={pageError} /> : applications.length === 0 ? <div className="empty-state"><div className="empty-icon">✓</div><h3>Your tracker is ready</h3><p>Save a job from its details to keep it here.</p><button className="button primary" onClick={() => setPage("search")}>Explore jobs</button></div> :
+        {pageError ? <ErrorMessage message={pageError} retry={() => setPageRefresh((value) => value + 1)} /> : applications.length === 0 ? <div className="empty-state"><div className="empty-icon">✓</div><h3>Your tracker is ready</h3><p>Save a job from its details to keep it here.</p><button className="button primary" onClick={() => setPage("search")}>Explore jobs</button></div> :
           <div className="tracker-list">{applications.map((item) =>
             <article className="tracker-card" key={item.id}><div className="tracker-heading"><div><h3>{item.title}</h3><p>{item.company}</p></div><a className="text-link" href={item.url} target="_blank" rel="noreferrer">Original posting ↗</a></div>
               <div className="tracker-controls"><label>Status<select value={item.status} onChange={(event) => void updateApplication(item.id, { status: event.target.value as ApplicationStatus })}>{statuses.map((status) => <option key={status} value={status}>{status}</option>)}</select></label>
@@ -329,8 +387,9 @@ function App() {
 function JobDetailView({ detail, onSave }: { detail: JobDetail; onSave: () => void }) {
   const matched = detail.components.matched_skills ?? [];
   const missing = detail.components.missing_skills ?? [];
-  return <article className="detail-card">
-    <div className="detail-top"><div><div className="eyebrow">{detail.domain.replaceAll("_", " ")} ROLE</div><h2>{detail.title}</h2><p>{detail.company} · {detail.location || "Location not listed"}</p></div><MatchBadge band={detail.match_band} percentage={detail.match_pct} /></div>
+  return <article className={`detail-card ${detail.is_stale ? "stale" : ""}`}>
+    {detail.is_stale && <p className="stale-note">Showing the previous match while your profile updates.</p>}
+    <div className="detail-top"><div><div className="eyebrow">{detail.domain.replaceAll("_", " ")} ROLE</div><h2>{detail.title}</h2><p>{detail.company} · {detail.location || "Location not listed"}</p></div><MatchBadge band={detail.match_band} percentage={detail.match_pct} reason={detail.reason} /></div>
     <div className="detail-actions"><button className="button secondary" onClick={onSave}>＋ Save to tracker</button><a className="button primary" href={detail.url} target="_blank" rel="noreferrer">Apply at original posting ↗</a></div>
     <div className="eligibility-section"><h3>Eligibility</h3><EligibilityChips eligibility={detail.eligibility} /></div>
     <div className="explanation-box"><span className="eyebrow">WHY THIS MATCH</span><p>{detail.explanation || "No explanation is available for this role."}</p></div>

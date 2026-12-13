@@ -1,5 +1,11 @@
-export type MatchBandName = "strong" | "moderate" | "low" | "insufficient_data";
+export type MatchBandName = "strong" | "moderate" | "low" | "insufficient_data" | "computing";
 export type ApplicationStatus = "saved" | "applied" | "interview" | "rejected";
+export type MatchStatus = {
+  state: "idle" | "running" | "done" | "failed";
+  processed: number;
+  total: number;
+  started_at: string | null;
+};
 
 export interface Eligibility {
   location_bucket: string | null;
@@ -16,12 +22,13 @@ export interface JobSummary {
   location: string | null;
   match_pct: number | null;
   match_band: MatchBandName;
-  reason: "insufficient_data" | null;
+  reason: "insufficient_data" | "computing" | null;
+  is_stale: boolean;
   eligibility: Eligibility;
   bonus_skills_matched: string[];
   required_skills_total: number;
   required_skills_matched: number;
-  computed_at: string;
+  computed_at: string | null;
 }
 
 export interface SkillEntry {
@@ -89,6 +96,7 @@ export interface SkillGap {
 
 export interface DashboardData {
   total_matches: number;
+  is_stale: boolean;
   band_distribution: {
     strong: number;
     moderate: number;
@@ -98,11 +106,23 @@ export interface DashboardData {
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${import.meta.env.VITE_API_BASE_URL ?? ""}${path}`, init);
-  if (!response.ok) {
-    const body = await response.json().catch(() => null) as { detail?: unknown } | null;
-    const detail = typeof body?.detail === "string" ? body.detail : `Request failed (${response.status})`;
-    throw new Error(detail);
+  let response: Response;
+  try {
+    response = await fetch(`${import.meta.env.VITE_API_BASE_URL ?? ""}${path}`, init);
+  } catch {
+    throw new Error("Unable to reach ApplyPilot. Check your connection and try again.");
   }
-  return response.json() as Promise<T>;
+  if (!response.ok) {
+    const message = response.status === 404
+      ? "That item is not available. Refresh and try again."
+      : response.status === 422 || response.status === 400
+        ? "Please check the information and try again."
+        : "ApplyPilot couldn't complete that request. Please try again.";
+    throw new Error(message);
+  }
+  try {
+    return await response.json() as T;
+  } catch {
+    throw new Error("ApplyPilot returned an unexpected response. Please try again.");
+  }
 }
