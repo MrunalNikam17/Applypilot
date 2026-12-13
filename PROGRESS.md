@@ -706,3 +706,17 @@
 - Real-posting mode uses public Greenhouse, Lever, and Ashby connectors from `data/companies.yaml` and requires no real profile, resume text, labels, API keys, or secrets.
 - Demo profile data remains separate from real profile/resume data, and demo matches are precomputed before the public site is served.
 - Validation: Ruff passed; mypy passed (69 source files including the seed script); pytest passed (235 tests); frontend lint passed; Vitest passed (7 tests); Vite build passed.
+
+### Step 7 - Public-demo safety (complete)
+- Selected the simpler public-demo safety choice: profile editing and resume uploads are disabled when `PUBLIC_DEMO=true` and `PUBLIC_PROFILE_EDITING_ENABLED=false`.
+- Added PDF-only and 5 MB upload enforcement, with bounded in-memory parsing and no resume file persistence.
+- Added per-client rate limiting to all API endpoints and a friendly 429 response.
+- Public LLM calls default off and public explanations fall back to templates.
+- Added the footer note: "Demo uses sample data. First load may take about a minute."
+- Validation: Ruff passed; mypy passed (69 source files); pytest passed (238 tests); frontend lint passed; Vitest passed (7 tests); Vite build passed.
+
+### Step 8 - Deployment files and instructions (complete)
+- Added `render.yaml` for the Render Docker backend and `netlify.toml` for the Netlify frontend.
+- Added exact Neon, Render, Netlify, migration, seed, smoke-test, rollback, and redeploy instructions in `docs/DEPLOY.md`.
+- Production startup is configured for public demo defaults, no public profile editing, no public LLM calls, and precomputed embeddings.
+- Validation: Ruff passed; mypy passed (69 source files); pytest passed (238 tests); frontend lint passed; Vitest passed (7 tests); Vite build passed.

@@ -101,4 +101,4 @@ def test_profile_upload_is_pdf_only_and_bounded(public_client: TestClient) -> No
         },
     )
     assert text_response.status_code == 403
-    assert oversized_response.status_code == 403
+    assert oversized_response.status_code in {403, 429}

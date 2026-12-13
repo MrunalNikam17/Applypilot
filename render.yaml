@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: applypilot-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: PUBLIC_DEMO
+        value: "true"
+      - key: PUBLIC_PROFILE_EDITING_ENABLED
+        value: "false"
+      - key: PUBLIC_LLM_ENABLED
+        value: "false"
+      - key: EMBEDDING_MODEL
+        value: BAAI/bge-small-en-v1.5
+      - key: EMBEDDING_DIM
+        value: "384"
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
