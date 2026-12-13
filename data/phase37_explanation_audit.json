@@ -1,0 +1,515 @@
+{
+  "llm_rate_limited": true,
+  "llm_rejection_rate_pct": null,
+  "llm_ungrounded_skill_share_pct": null,
+  "llm_validator_attempts": null,
+  "llm_validator_rejections": null,
+  "provenance_counts": {
+    "llm": 15,
+    "template": 85
+  },
+  "sample_size": 100,
+  "sampled_jobs": [
+    {
+      "job_id": 36,
+      "source": "llm",
+      "validator_issues": []
+    },
+    {
+      "job_id": 39,
+      "source": "llm",
+      "validator_issues": []
+    },
+    {
+      "job_id": 97,
+      "source": "llm",
+      "validator_issues": []
+    },
+    {
+      "job_id": 105,
+      "source": "llm",
+      "validator_issues": []
+    },
+    {
+      "job_id": 185,
+      "source": "llm",
+      "validator_issues": []
+    },
+    {
+      "job_id": 247,
+      "source": "llm",
+      "validator_issues": []
+    },
+    {
+      "job_id": 252,
+      "source": "llm",
+      "validator_issues": []
+    },
+    {
+      "job_id": 255,
+      "source": "llm",
+      "validator_issues": []
+    },
+    {
+      "job_id": 260,
+      "source": "llm",
+      "validator_issues": []
+    },
+    {
+      "job_id": 284,
+      "source": "llm",
+      "validator_issues": []
+    },
+    {
+      "job_id": 324,
+      "source": "llm",
+      "validator_issues": []
+    },
+    {
+      "job_id": 339,
+      "source": "llm",
+      "validator_issues": []
+    },
+    {
+      "job_id": 350,
+      "source": "llm",
+      "validator_issues": []
+    },
+    {
+      "job_id": 351,
+      "source": "llm",
+      "validator_issues": []
+    },
+    {
+      "job_id": 466,
+      "source": "llm",
+      "validator_issues": []
+    },
+    {
+      "job_id": 774,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 778,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 947,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1035,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1044,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1082,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1127,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1138,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1164,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1206,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1309,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1355,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1388,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1431,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1471,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1533,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1577,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1634,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1735,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1741,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1794,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1829,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1871,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1936,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1965,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 1994,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 2124,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 2190,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 2232,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 2242,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 2259,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 2284,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 2287,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 2404,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 2420,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 2426,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 2429,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 2465,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 2632,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 2751,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 2760,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 2875,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 2897,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 2965,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3025,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3112,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3198,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3214,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3226,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3280,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3289,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3316,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3348,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3394,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3396,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3525,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3613,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3650,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3652,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3700,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3838,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3884,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3908,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 3988,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4006,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4049,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4064,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4101,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4116,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4133,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4137,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4284,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4343,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4347,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4350,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4379,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4382,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4477,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4493,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4500,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4584,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4626,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4641,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4728,
+      "source": "template",
+      "validator_issues": []
+    },
+    {
+      "job_id": 4850,
+      "source": "template",
+      "validator_issues": []
+    }
+  ],
+  "seed": 37001
+}

@@ -1,0 +1,21 @@
+{
+  "calibration_date": "2026-12-13",
+  "fit_n": 89,
+  "method": "isotonic_on_out_of_fold_required_skill_coverage",
+  "n": 100,
+  "note": "Rough display scale only; not a calibrated probability.",
+  "positive_label_definition": "relevance_0_1_2",
+  "version": "phase37-required-skill-isotonic-v2",
+  "x_thresholds": [
+    0.0,
+    0.1157870760817905,
+    0.11696461087259612,
+    0.7327123345692731
+  ],
+  "y_thresholds": [
+    0.7608695652173914,
+    0.7608695652173914,
+    1.255813953488372,
+    1.255813953488372
+  ]
+}

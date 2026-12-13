@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from scripts.phase37_evaluate import fit_oof_calibration
 
 from app.eval.extraction_metrics import field_metrics
 from app.eval.label_quality import label_agreement
@@ -77,6 +78,24 @@ def test_stratified_folds_are_reproducible_and_disjoint() -> None:
 def test_stratified_folds_reject_insufficient_class_counts() -> None:
     with pytest.raises(ValueError, match="at least n_splits"):
         stratified_folds([0, 0, 1, 1, 2], n_splits=3)
+
+
+def test_required_skill_calibration_is_out_of_fold_and_preserves_nulls() -> None:
+    labels = [label for label in (0, 1, 2) for _ in range(10)]
+    raw_scores: list[float | None] = [
+        score
+        for score in (0.1, 0.3, 0.8)
+        for _ in range(10)
+    ]
+    raw_scores[0] = None
+
+    oof_scores, calibrator = fit_oof_calibration(labels, raw_scores)
+
+    assert oof_scores[0] is None
+    observed = [score for score in oof_scores if score is not None]
+    assert len(observed) == 29
+    assert all(0.0 <= score <= 100.0 for score in observed)
+    assert list(calibrator.y_thresholds_) == sorted(calibrator.y_thresholds_)
 
 
 def test_bootstrap_confidence_intervals_are_reproducible() -> None:

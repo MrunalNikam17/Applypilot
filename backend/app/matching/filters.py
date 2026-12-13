@@ -162,6 +162,7 @@ def build_hard_filters(
     settings: Settings | None = None,
     *,
     location_bucket: LocationBucket | None = None,
+    domain_filter: bool = True,
 ) -> list[ColumnElement[bool]]:
     """Build TECH, location, and experience predicates from retrieval settings."""
     config = settings or get_settings()
@@ -170,7 +171,8 @@ def build_hard_filters(
 
     if config.retrieval_tech_only:
         conditions.append(Job.is_tech.is_(True))
-    conditions.append(target_domain_clause(config))
+    if domain_filter:
+        conditions.append(target_domain_clause(config))
     normalized_location = normalize_location_bucket(selected_location)
     if normalized_location != "all":
         conditions.append(_location_bucket_expression() == normalized_location)

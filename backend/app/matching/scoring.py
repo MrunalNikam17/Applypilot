@@ -32,13 +32,12 @@ from app.matching.embeddings import (
     profile_embedding_text,
     profile_project_text,
 )
-from app.matching.filters import build_hard_filters, classify_job_location
+from app.matching.filters import classify_job_location
 from app.profile.schema import ProfileSchema
 
 _NORMALIZE_RE = re.compile(r"[^a-z0-9]+")
 SKILL_MATCH_WEIGHTS = {
-    "required_skill_coverage": 0.85,
-    "semantic_fit": 0.15,
+    "required_skill_coverage": 1.0,
 }
 
 
@@ -56,7 +55,7 @@ class MatchComputation:
     """A persisted match candidate with its deterministic component breakdown."""
 
     job_id: int
-    score: float
+    score: float | None
     components: dict[str, Any]
     profile_hash: str
     weights_version: str
@@ -222,23 +221,18 @@ def _calibrate_skill_match(raw_score: float, settings: Settings) -> float:
 def calculate_match_score(
     components: Mapping[str, float | None],
     settings: Settings | None = None,
-) -> float:
+) -> float | None:
     """Return calibrated skill_match, or the legacy five-component score by config."""
     config = settings or get_settings()
     if config.match_score_mode == "legacy":
         return calculate_weighted_score(components, config)
-    active: list[tuple[float, float]] = []
-    for name, weight in SKILL_MATCH_WEIGHTS.items():
-        value = components.get(name)
-        if value is not None:
-            active.append((float(value), weight))
-    if not active:
-        raise ValueError("At least one skill_match component must be available.")
-    if any(not 0.0 <= value <= 1.0 for value, _ in active):
+    required_coverage = components.get("required_skill_coverage")
+    if required_coverage is None:
+        return None
+    value = float(required_coverage)
+    if not 0.0 <= value <= 1.0:
         raise ValueError("Skill_match components must be in the range [0, 1].")
-    total_weight = sum(weight for _, weight in active)
-    raw_score = sum(value * weight for value, weight in active) / total_weight
-    return _calibrate_skill_match(raw_score, config)
+    return _calibrate_skill_match(value, config)
 
 
 def effective_weights_version(settings: Settings | None = None) -> str:
@@ -581,10 +575,10 @@ def compute_profile_matches(
     *,
     settings: Settings | None = None,
 ) -> list[MatchComputation]:
-    """Compute all components and scores for jobs passing the current hard filters."""
+    """Compute all components and scores for every TECH job."""
     config = settings or get_settings()
     jobs = db.scalars(
-        select(Job).where(*build_hard_filters(config)).order_by(Job.id)
+        select(Job).where(Job.is_tech.is_(True)).order_by(Job.id)
     ).all()
     if not jobs:
         return []
@@ -695,6 +689,9 @@ def compute_profile_matches(
             "level_fit": compute_level_fit(job, config),
             "location_fit": compute_location_fit(job, config),
             "location_bucket": classify_job_location(job.location, job.remote_type),
+            "remote_type": job.remote_type,
+            "min_exp": job.min_exp,
+            "seniority": job.seniority,
             "job_title": job.title,
             "company": job.company,
             "location": job.location,

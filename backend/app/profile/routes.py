@@ -46,6 +46,16 @@ def get_profile(db: Session = Depends(get_db)) -> ProfileSchema:
     return ProfileSchema.model_validate(profile.parsed_json)
 
 
+@router.post("/resume", response_model=ProfileSchema)
+async def upload_profile_resume(
+    request: Request,
+    db: Session = Depends(get_db),
+    use_llm: bool = Query(default=False),
+) -> ProfileSchema:
+    """Parse and save a text-based PDF resume for later editing."""
+    return await put_profile(request, db, use_llm)
+
+
 @router.put("", response_model=ProfileSchema)
 async def put_profile(
     request: Request,

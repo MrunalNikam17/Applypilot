@@ -25,6 +25,10 @@ class LLMClientError(RuntimeError):
     """Raised when an LLM call fails after retries or returns invalid JSON."""
 
 
+class LLMRateLimitError(LLMClientError):
+    """Raised when the provider continues rate-limiting after configured retries."""
+
+
 class LLMClient:
     """Async OpenAI-compatible chat-completions client supporting Groq and other providers."""
 
@@ -171,6 +175,10 @@ class LLMClient:
                             f"LLM non-retryable HTTP {exc.response.status_code}: {exc}"
                         ) from exc
                     if attempt >= self.max_retries:
+                        if exc.response.status_code == 429:
+                            raise LLMRateLimitError(
+                                f"LLM rate limit persisted after retries: {exc}"
+                            ) from exc
                         break
                     delay = 1.0 * (2**attempt) + random.uniform(0.0, 0.4)
                     logger.warning(

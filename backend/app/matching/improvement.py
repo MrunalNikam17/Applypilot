@@ -86,7 +86,7 @@ def improve_match(
             Match.profile_hash == match.profile_hash,
             Match.weights_version == match.weights_version,
         )
-        .order_by(Match.score.desc(), Match.job_id)
+        .order_by(Match.score.desc().nullslast(), Match.job_id)
     ).all()
     candidate_set_hash = match.components_json.get("candidate_set_hash")
     top_job_ids = [

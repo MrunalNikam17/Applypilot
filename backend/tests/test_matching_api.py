@@ -13,7 +13,14 @@ from sqlalchemy.pool import StaticPool
 from app.api.main import create_app
 from app.core.config import get_settings
 from app.db.base import Base
-from app.db.models import Job, JobSkill, Profile, ProfileSkill, SkillStats, SkillsTaxonomy
+from app.db.models import (
+    Job,
+    JobSkill,
+    Profile,
+    ProfileSkill,
+    SkillStats,
+    SkillsTaxonomy,
+)
 from app.db.session import get_db
 from app.matching.embeddings import embedding_fingerprint, profile_embedding_text
 from app.profile.routes import DEFAULT_PROFILE_USER_ID
@@ -76,10 +83,29 @@ def matching_client(
             embedding=[1.0] + [0.0] * 383,
             embedding_hash="job-vector-v1",
         )
+        no_required_skills_job = Job(
+            source="test",
+            external_id="match-job-no-skills",
+            company="Other Example",
+            title="Data Scientist",
+            description_raw="",
+            location="London",
+            is_tech=True,
+            remote_type="onsite",
+            role_type="other",
+            seniority="mid",
+            domain="other",
+            min_exp=None,
+            url="https://example.test/jobs/2",
+            dedupe_hash="match-job-no-skills",
+            embedding=[0.0, 1.0] + [0.0] * 382,
+            embedding_hash="job-vector-no-skills-v1",
+        )
         db.add_all(
             [
                 profile,
                 job,
+                no_required_skills_job,
                 SkillsTaxonomy(
                     canonical="Python",
                     aliases=["py"],
@@ -131,11 +157,11 @@ def test_compute_matches_is_resumable_and_skips_valid_cache(
     replay = client.post("/matches/compute?batch_size=1")
 
     assert first.status_code == 200
-    assert first.json()["processed"] == 1
+    assert first.json()["processed"] == 2
     assert first.json()["complete"] is True
     assert replay.status_code == 200
     assert replay.json()["processed"] == 0
-    assert replay.json()["skipped_cached"] == 1
+    assert replay.json()["skipped_cached"] == 2
 
 
 def test_match_sorted_jobs_accepts_allowlisted_json_filters(
@@ -148,6 +174,7 @@ def test_match_sorted_jobs_accepts_allowlisted_json_filters(
         "/jobs",
         params={"sort": "match", "filters": '{"location_bucket":"india"}'},
     )
+    without_domain_filter = client.get("/jobs?domain_filter=false")
     invalid = client.get(
         "/jobs",
         params={"sort": "match", "filters": '{"raw_sql":"DROP TABLE jobs"}'},
@@ -157,9 +184,14 @@ def test_match_sorted_jobs_accepts_allowlisted_json_filters(
     assert response.json()["total"] == 1
     assert response.json()["items"][0]["company"] == "Example"
     assert response.json()["items"][0]["eligibility"] == {
+        "location_bucket": "india",
+        "remote_type": "onsite",
         "level_fit": 0.95,
-        "location_fit": 1.0,
+        "min_exp": 1.0,
+        "seniority": "junior",
     }
+    assert without_domain_filter.status_code == 200
+    assert without_domain_filter.json()["total"] == 2
     assert invalid.status_code == 422
 
 
@@ -173,10 +205,17 @@ def test_match_detail_returns_components_explanation_and_suggestions(
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["score"] > 0.0
+    assert payload["match_pct"] > 0.0
+    assert payload["reason"] is None
     assert payload["components"]["required_skill_coverage"] == 1.0
     assert "nice_to_have_coverage" not in payload["components"]
-    assert payload["eligibility"] == {"level_fit": 0.95, "location_fit": 1.0}
+    assert payload["eligibility"] == {
+        "location_bucket": "india",
+        "remote_type": "onsite",
+        "level_fit": 0.95,
+        "min_exp": 1.0,
+        "seniority": "junior",
+    }
     assert payload["bonus_skills_matched"] == []
     assert payload["components"]["semantic_best_project_id"] is None
     assert len(payload["explanation"].split(". ")) == 2
@@ -202,5 +241,202 @@ def test_compute_matches_can_stop_and_resume_by_max_jobs(
     response = client.post("/matches/compute?max_jobs=1")
 
     assert response.status_code == 200
-    assert response.json()["complete"] is True
-    assert response.json()["remaining"] == 0
+    assert response.json()["complete"] is False
+    assert response.json()["processed"] == 1
+    assert response.json()["remaining"] == 1
+
+
+def test_no_required_skills_returns_null_score_and_reason(
+    matching_client: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, _ = matching_client
+    assert client.post("/matches/compute").status_code == 200
+
+    response = client.get("/jobs/2/match")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["match_pct"] is None
+    assert payload["reason"] == "insufficient_data"
+
+
+def test_jobs_search_location_remote_seniority_and_domain_filters(
+    matching_client: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, _ = matching_client
+    assert client.post("/matches/compute").status_code == 200
+
+    searched = client.get("/jobs?q=Python")
+    location = client.get("/jobs?location_bucket=india")
+    remote = client.get("/jobs?remote_type=remote")
+    seniority = client.get("/jobs?seniority=mid&domain_filter=false")
+    unfiltered_domain = client.get("/jobs?domain_filter=false")
+
+    assert searched.json()["total"] == 1
+    assert location.json()["items"][0]["company"] == "Example"
+    assert remote.json()["total"] == 0
+    assert seniority.json()["total"] == 1
+    assert unfiltered_domain.json()["total"] == 2
+
+
+def test_jobs_sort_recent_and_paginate(
+    matching_client: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, _ = matching_client
+    assert client.post("/matches/compute").status_code == 200
+
+    page = client.get("/jobs?domain_filter=false&sort=recent&limit=1&offset=1")
+
+    assert page.status_code == 200
+    assert page.json()["total"] == 2
+    assert len(page.json()["items"]) == 1
+
+
+def test_job_detail_returns_posting_match_and_eligibility(
+    matching_client: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, _ = matching_client
+    assert client.post("/matches/compute").status_code == 200
+
+    response = client.get("/jobs/1")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["url"] == "https://example.test/jobs/1"
+    assert payload["description"] == "Build APIs."
+    assert payload["match_band"] == "moderate"
+    assert payload["eligibility"]["location_bucket"] == "india"
+    assert payload["explanation"]
+
+
+def test_profile_get_and_put_json(
+    matching_client: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, _ = matching_client
+
+    current = client.get("/profile")
+    updated = client.put(
+        "/profile",
+        json={
+            "skills": [{"canonical": "Python", "source_terms": ["py"]}],
+            "sections": {"skills": "Python"},
+        },
+    )
+
+    assert current.status_code == 200
+    assert updated.status_code == 200
+    assert updated.json()["skills"][0]["verification_status"] == "unverified"
+
+
+def test_profile_resume_upload_parses_pdf_into_editable_profile(
+    matching_client: tuple[TestClient, sessionmaker[Session]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.profile.routes as profile_routes
+
+    client, _ = matching_client
+    monkeypatch.setattr(profile_routes, "extract_pdf_text", lambda _: "Skills\nPython")
+
+    response = client.post(
+        "/profile/resume",
+        content=b"%PDF-1.4 test document",
+        headers={"content-type": "application/pdf"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["skills"][0]["canonical"] == "Python"
+
+
+def test_dashboard_returns_band_distribution(
+    matching_client: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, _ = matching_client
+    assert client.post("/matches/compute").status_code == 200
+
+    response = client.get("/dashboard")
+
+    assert response.status_code == 200
+    assert response.json()["total_matches"] == 2
+    assert response.json()["band_distribution"]["insufficient_data"] == 1
+
+
+def test_dashboard_skill_gaps_are_demand_ranked(
+    matching_client: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, factory = matching_client
+    with factory() as db:
+        db.add_all(
+            [
+                SkillsTaxonomy(canonical="SQL", aliases=[], category="database"),
+                SkillStats(
+                    skill_canonical="SQL",
+                    tech_job_count=1,
+                    total_tech_jobs=2,
+                    idf_weight=1.5,
+                ),
+            ]
+        )
+        db.flush()
+        job = Job(
+            source="test",
+            external_id="sql-gap-job",
+            company="Gap Example",
+            title="Data Engineer",
+            description_raw="Build data pipelines.",
+            location="Remote",
+            is_tech=True,
+            remote_type="remote",
+            role_type="data",
+            seniority="junior",
+            domain="data",
+            min_exp=1.0,
+            url="https://example.test/jobs/sql",
+            dedupe_hash="sql-gap-job",
+            embedding=[0.0, 1.0] + [0.0] * 382,
+        )
+        db.add(job)
+        db.flush()
+        db.add(JobSkill(job_id=job.id, skill_canonical="SQL", required=True, source="rule"))
+        db.commit()
+    assert client.post("/matches/compute").status_code == 200
+
+    response = client.get("/dashboard/skill-gaps?top_matches=3")
+
+    assert response.status_code == 200
+    assert response.json()["items"][0]["canonical"] == "SQL"
+    assert response.json()["items"][0]["demand"] == 1
+    assert "Build a project" in response.json()["items"][0]["suggestion"]
+
+
+def test_application_tracker_create_patch_and_filter(
+    matching_client: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, _ = matching_client
+
+    created = client.post("/applications", json={"job_id": 1, "notes": "Review role"})
+    assert created.status_code == 201
+    application_id = created.json()["id"]
+    patched = client.patch(
+        f"/applications/{application_id}",
+        json={"status": "applied", "notes": "Submitted application"},
+    )
+    filtered = client.get("/applications?status=applied")
+    invalid_status = client.patch(
+        f"/applications/{application_id}",
+        json={"status": "auto_submitted"},
+    )
+
+    assert patched.status_code == 200
+    assert patched.json()["status"] == "applied"
+    assert filtered.status_code == 200
+    assert filtered.json()["items"][0]["notes"] == "Submitted application"
+    assert invalid_status.status_code == 422
+
+
+def test_application_duplicate_is_rejected(
+    matching_client: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, _ = matching_client
+
+    assert client.post("/applications", json={"job_id": 1}).status_code == 201
+    assert client.post("/applications", json={"job_id": 1}).status_code == 409

@@ -587,3 +587,66 @@
 - Updated the domain audit: 18/29 label-2 and 44/71 label>=1 jobs are retained; 759/3,297 TECH jobs are excluded.
 - Existing training labels remain 100; frozen holdout remains 40 rows with 0 labeled. Stopped at Phase 3.6 as requested; Phase 4 was not started.
 - Final validation: Ruff passed, mypy passed (60 files), and pytest passed (217 tests).
+
+## Phase 3.7 - Required-skill display score
+### Step 1 - Scoring contract and domain filter (complete)
+- Displayed `match_pct` now uses only calibrated required-skill coverage; semantic fit remains stored for retrieval/information, and nice-to-have remains bonus-only.
+- Missing required-skill coverage is persisted as null and returned with `reason="insufficient_data"`. Eligibility is now a separate object with location bucket, remote type, level fit, minimum experience, and seniority.
+- Legacy composite scoring remains available with `MATCH_SCORE_MODE=legacy`. All TECH jobs are computed; `GET /jobs?domain_filter=true|false` controls target-domain filtering and defaults to true.
+- Added migration `0014_nullable_match_score` and advanced the weights version to invalidate prior cached matches.
+- Validation: Ruff passed, mypy passed (61 files), and pytest passed (219 tests).
+
+### Step 2 - OOF calibration and score report (complete)
+- Added versioned `data/skill_match_calibration_v2.json` with calibration date, n=100, fit_n=89, and an explicit rough-display-scale note. The mapping fits only required-skill coverage with deterministic 5-fold OOF evaluation.
+- Reported new `match_pct` metrics on the 89 scored labeled rows: AUC(label>=1)=0.685, AUC(label==2)=0.526, Spearman=0.198, nDCG@10=0.394; 11/100 labeled jobs have null scores.
+- Added the calibrated score-band table to `docs/eval_results.md`. No label rows were changed; frozen-set rows were not read or changed.
+- Validation: Ruff passed, mypy passed (61 files), and pytest passed (220 tests).
+
+### Step 3 - Recompute stored matches (complete)
+- Applied migration `0014_nullable_match_score` and recomputed all 3,297 TECH matches under weights version `v2:24bf33e562b3`; all 3,297 now use the current profile hash and version.
+- 109 TECH matches have null scores because required skills were not extracted; the 100 existing labels remain unchanged.
+- Validation: Ruff passed, mypy passed (61 files), pytest passed (220 tests); database check confirmed 100 labels and 3,297 current-version matches.
+
+### Step 4 - Groq explanation audit (complete)
+- Generated explanations for a seeded sample of 100 current TECH matches and persisted source provenance: 15 `llm`, 85 `template`.
+- Groq rate-limited the sample; as requested, the report contains no LLM faithfulness rates.
+- Frozen-set rows and label rows were not accessed or changed.
+
+### Step 5 - Evaluation report and limitations (complete)
+- `docs/eval_results.md` now reports the OOF calibrated-score table (AUC>=1 0.685, AUC==2 0.526, Spearman 0.198, nDCG@10 0.394; n=89 scored, 11 null) and calibration bands.
+- Marked prior Phase 3.5/3.6 score/explanation results historical. Limitations state single labeler, N=100, stratified sample, no held-out set, and no signal for semantic fit/nice-to-have.
+- Final validation: Ruff passed, mypy passed (63 files), and pytest passed (220 tests).
+- Stopped at Phase 3.7 as requested; Phase 4 and Phase 5 were not started.
+
+## Lean Phase 5 - Application MVP
+### Step 0 - Database pre-check (complete)
+- Verified database access before Phase 5 work: 100 labels (29 label-0, 42 label-1, 29 label-2), 4,732 jobs, Alembic revision `0014_nullable_match_score` (head).
+- No labels or frozen/relabel/extraction-labeling data were changed or used.
+
+### Step 1 - Backend API gaps (complete)
+- Added job search filters, domain-filter toggle (default on), match/recent sorting, pagination, and a complete job detail response; retained existing matching behavior.
+- Added the `/profile/resume` PDF upload route, separate skill-match band presentation, dashboard/skill-gap endpoints, and profile-scoped application tracker endpoints.
+- Added nine backend endpoint tests; Ruff passed, mypy passed (66 files), and pytest passed (229 tests).
+
+### Step 2 - React application (complete)
+- Added a responsive React + TypeScript + Vite + Tailwind UI for search, job detail, profile/resume editing, dashboard skill gaps, and application tracking.
+- Match bands are coarse labels; the calibrated percentage is only exposed in the badge tooltip, eligibility remains separate, and null scores display "Not enough data."
+- Added loading skeletons, empty/error states, PDF upload, evidence/unverified skill editing, original posting links, target-domain toggle, and four MatchBadge component tests.
+- Validation: Ruff passed, mypy passed (66 files), pytest passed (229 tests), frontend TypeScript lint passed, four component tests passed, and Vite production build passed.
+
+### Steps 3-4 - Automation exclusions (complete)
+- No auto-submit, browser prefill, or tailoring was added.
+
+### Step 5 - Docker and demo seed (complete)
+- Added backend and frontend Dockerfiles, nginx API proxying, and a complete Compose stack with database health ordering.
+- Added a fictitious demo job/profile seed and checked-in 384-dimensional embeddings generated once from the configured model; normal seeding does not load the embedding model and skips databases that already contain profile/job data.
+- SQLite smoke test created one current demo match and confirmed a repeated seed is a no-op; `docker compose config --quiet` passed.
+- Docker images built successfully; production frontend dependency audit reported zero vulnerabilities.
+
+### Step 6 - Tests and final verification (complete)
+- Nine new backend endpoint tests and four frontend component cases pass.
+- Final validation: Ruff passed, mypy passed (67 files including seed script), pytest passed (229 tests), frontend TypeScript lint passed, Vitest passed (4 tests), Vite production build passed, and Docker Compose config/build passed.
+
+### Step 7 - README and stop (complete)
+- Replaced the setup guide with local Compose instructions, Mermaid architecture, screenshot placeholders, evaluation tables copied from `docs/eval_results.md`, requested limitations, and the tailoring/verification and deployment roadmap.
+- Stopped after README; no Phase 4 work and no label, frozen-set, relabel, or extraction-labeling changes.

@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
@@ -18,6 +18,7 @@ from app.db.session import get_db
 from app.matching.explanations import get_or_generate_match_explanation
 from app.matching.filters import build_hard_filters
 from app.matching.improvement import improve_match
+from app.matching.presentation import MatchBand, match_band
 from app.matching.scoring import (
     compute_profile_matches,
     effective_weights_version,
@@ -50,9 +51,13 @@ class MatchSummary(BaseModel):
     title: str
     company: str
     location: str | None
-    score: float
-    eligibility: dict[str, float | None]
+    match_pct: float | None
+    match_band: MatchBand
+    reason: Literal["insufficient_data"] | None
+    eligibility: dict[str, str | float | None]
     bonus_skills_matched: list[str]
+    required_skills_total: int
+    required_skills_matched: int
     computed_at: datetime
 
 
@@ -79,16 +84,27 @@ class MatchBreakdownResponse(BaseModel):
     company: str
     location: str | None
     url: str
-    score: float
+    match_pct: float | None
+    match_band: MatchBand
+    reason: Literal["insufficient_data"] | None
     weights_version: str
     profile_hash: str
     computed_at: datetime
     components: dict[str, Any]
-    eligibility: dict[str, float | None]
+    eligibility: dict[str, str | float | None]
     bonus_skills_matched: list[str]
     explanation: str
     explanation_source: str | None
     improvement_suggestions: list[dict[str, Any]]
+
+
+class JobDetailResponse(MatchBreakdownResponse):
+    description: str
+    posted_at: datetime | None
+    remote_type: str
+    domain: str
+    seniority: str
+    min_exp: float | None
 
 
 def _local_profile(db: Session) -> Profile:
@@ -122,11 +138,13 @@ def _settings_with_filters(
     return settings.model_copy(update=updates)
 
 
-def _eligibility(components: dict[str, Any]) -> dict[str, float | None]:
+def _eligibility(components: dict[str, Any]) -> dict[str, str | float | None]:
     return {
-        name: round(float(value), 4) if value is not None else None
-        for name in ("level_fit", "location_fit")
-        if (value := components.get(name)) is None or isinstance(value, (int, float))
+        "location_bucket": components["location_bucket"],
+        "remote_type": components["remote_type"],
+        "level_fit": round(float(components["level_fit"]), 4),
+        "min_exp": components["min_exp"],
+        "seniority": components["seniority"],
     }
 
 
@@ -143,6 +161,24 @@ def _bonus_skills(components: dict[str, Any]) -> list[str]:
             and isinstance(entry.get("canonical"), str)
         }
     )
+
+
+def _required_skill_counts(components: dict[str, Any]) -> tuple[int, int]:
+    matched = {
+        entry["canonical"]
+        for entry in components.get("matched_skills", [])
+        if isinstance(entry, dict)
+        and entry.get("required") is True
+        and isinstance(entry.get("canonical"), str)
+    }
+    missing = {
+        entry["canonical"]
+        for entry in components.get("missing_skills", [])
+        if isinstance(entry, dict)
+        and entry.get("required") is True
+        and isinstance(entry.get("canonical"), str)
+    }
+    return len(matched | missing), len(matched)
 
 
 def _public_score_components(components: dict[str, Any]) -> dict[str, Any]:
@@ -244,16 +280,27 @@ def post_compute_matches(
 @router.get("/jobs", response_model=MatchListResponse)
 def get_jobs(
     db: Session = Depends(get_db),
-    sort: Literal["match"] = Query(default="match"),
+    q: str | None = Query(default=None, max_length=200),
+    location_bucket: Literal[
+        "all", "india", "remote", "outside_india_onsite", "global"
+    ] | None = Query(default=None),
+    remote_type: Literal["remote", "hybrid", "onsite", "unknown"] | None = Query(default=None),
+    seniority: Literal[
+        "intern", "new_grad", "junior", "mid", "senior", "staff", "unknown"
+    ] | None = Query(default=None),
+    sort: Literal["match", "recent"] = Query(default="match"),
     filters: str | None = Query(
         default=None,
         description="URL-encoded JSON object of supported hard-filter overrides.",
     ),
+    domain_filter: bool = Query(
+        default=True,
+        description="Limit results to configured target domains.",
+    ),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> MatchListResponse:
-    """List current cached matches by score with optional hard-filter overrides."""
-    del sort
+    """Search current TECH matches with filters and match/recent sorting."""
     parsed_filters: JobListFilters | None = None
     if filters is not None:
         try:
@@ -266,7 +313,15 @@ def get_jobs(
 
     profile = _local_profile(db)
     profile_hash = profile_hash_for(db, profile)
-    settings = _settings_with_filters(get_settings(), parsed_filters)
+    settings = get_settings().model_copy(
+        update={
+            "retrieval_max_min_exp_years": None,
+            "retrieval_include_unknown_experience": True,
+            "retrieval_exclude_staff": False,
+            "retrieval_exclude_senior": False,
+        }
+    )
+    settings = _settings_with_filters(settings, parsed_filters)
     weights_version = effective_weights_version(settings)
     match_query = (
         select(Match, Job)
@@ -275,9 +330,26 @@ def get_jobs(
             Match.profile_id == profile.id,
             Match.profile_hash == profile_hash,
             Match.weights_version == weights_version,
-            *build_hard_filters(settings),
+            *build_hard_filters(
+                settings,
+                location_bucket=location_bucket,
+                domain_filter=domain_filter,
+            ),
         )
     )
+    if remote_type is not None:
+        match_query = match_query.where(Job.remote_type == remote_type)
+    if seniority is not None:
+        match_query = match_query.where(Job.seniority == seniority)
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        match_query = match_query.where(
+            or_(
+                Job.title.ilike(term),
+                Job.company.ilike(term),
+                Job.description_raw.ilike(term),
+            )
+        )
     total = int(
         db.scalar(
             select(func.count())
@@ -285,18 +357,25 @@ def get_jobs(
         )
         or 0
     )
-    rows = db.execute(
-        match_query.order_by(Match.score.desc(), Job.id).limit(limit).offset(offset)
-    ).all()
+    ordering = (
+        (Match.score.desc().nullslast(), Job.id)
+        if sort == "match"
+        else (Job.posted_at.desc().nullslast(), Job.id.desc())
+    )
+    rows = db.execute(match_query.order_by(*ordering).limit(limit).offset(offset)).all()
     items = [
         MatchSummary(
             job_id=match.job_id,
             title=job.title,
             company=job.company,
             location=job.location,
-            score=match.score,
+            match_pct=match.score,
+            match_band=match_band(match.score),
+            reason="insufficient_data" if match.score is None else None,
             eligibility=_eligibility(match.components_json),
             bonus_skills_matched=_bonus_skills(match.components_json),
+            required_skills_total=_required_skill_counts(match.components_json)[0],
+            required_skills_matched=_required_skill_counts(match.components_json)[1],
             computed_at=match.computed_at,
         )
         for match, job in rows
@@ -304,12 +383,12 @@ def get_jobs(
     return MatchListResponse(items=items, total=total, limit=limit, offset=offset)
 
 
-@router.get("/jobs/{job_id}/match", response_model=MatchBreakdownResponse)
-async def get_job_match(
+@router.get("/jobs/{job_id}", response_model=JobDetailResponse)
+async def get_job_detail(
     job_id: int,
     db: Session = Depends(get_db),
-) -> MatchBreakdownResponse:
-    """Return a current full match breakdown and lazily cache its explanation."""
+) -> JobDetailResponse:
+    """Return posting details, score components, eligibility, and explanation."""
     profile = _local_profile(db)
     settings = get_settings()
     profile_hash = profile_hash_for(db, profile)
@@ -339,13 +418,21 @@ async def get_job_match(
         settings=settings,
     )
     suggestions = improve_match(db, match, settings=settings)
-    return MatchBreakdownResponse(
+    return JobDetailResponse(
         job_id=job.id,
         title=job.title,
         company=job.company,
         location=job.location,
         url=job.url,
-        score=match.score,
+        description=job.description_raw,
+        posted_at=job.posted_at,
+        remote_type=job.remote_type,
+        domain=job.domain,
+        seniority=job.seniority,
+        min_exp=job.min_exp,
+        match_pct=match.score,
+        match_band=match_band(match.score),
+        reason="insufficient_data" if match.score is None else None,
         weights_version=match.weights_version,
         profile_hash=match.profile_hash,
         computed_at=match.computed_at,
@@ -355,4 +442,32 @@ async def get_job_match(
         explanation=explanation,
         explanation_source=match.explanation_source,
         improvement_suggestions=suggestions,
+    )
+
+
+@router.get("/jobs/{job_id}/match", response_model=MatchBreakdownResponse)
+async def get_job_match(
+    job_id: int,
+    db: Session = Depends(get_db),
+) -> MatchBreakdownResponse:
+    """Retain the original match-breakdown endpoint."""
+    detail = await get_job_detail(job_id, db)
+    return MatchBreakdownResponse(
+        job_id=detail.job_id,
+        title=detail.title,
+        company=detail.company,
+        location=detail.location,
+        url=detail.url,
+        match_pct=detail.match_pct,
+        match_band=detail.match_band,
+        reason=detail.reason,
+        weights_version=detail.weights_version,
+        profile_hash=detail.profile_hash,
+        computed_at=detail.computed_at,
+        components=detail.components,
+        eligibility=detail.eligibility,
+        bonus_skills_matched=detail.bonus_skills_matched,
+        explanation=detail.explanation,
+        explanation_source=detail.explanation_source,
+        improvement_suggestions=detail.improvement_suggestions,
     )

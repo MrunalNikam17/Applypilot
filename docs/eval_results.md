@@ -1,7 +1,8 @@
 # Phase 3 Evaluation Results
 
 Labels evaluated: **100**.
-Existing stored matches were evaluated without recomputing the labeled sample.
+The 100 training labels were not changed. All TECH matches have been recomputed under
+the Phase 3.7 weights version; older evaluation tables below are historical.
 
 ## Label audit and target-domain filter
 
@@ -84,7 +85,7 @@ Disagreement is `abs(label - 2*score/100)`; review the saved match and label.
 | 1848 | Coinbase | Data Analytics Engineer | 2 | 29.86 | 1.403 |
 | 2254 | Discord | Senior Software Engineer, Enterprise Platform | 2 | 30.25 | 1.395 |
 
-## Explanation faithfulness
+## Phase 3.5 explanation faithfulness (historical)
 
 Revalidated explanations: 100; validator rejection rate: 100.0%; share mentioning a skill absent from `components_json`: 0.0%.
 
@@ -97,18 +98,14 @@ Revalidated explanations: 100; validator rejection rate: 100.0%; share mentionin
 | Cross-encoder model load | - | - | - | 9677.39 |
 | Cross-encoder warm batch inference | 20 | - | - | 17147.77 |
 
-## Skill-extraction annotation status
+## Skill-extraction annotation status (not pursued)
 
-Use `python scripts/label_extraction.py` to hand-label 50 random TECH jobs.
-Its `--report` mode computes required/nice-to-have field precision, recall, and F1
-for rule-only, LLM-only,
-and the union, using `JobSkill.source`.
+No extraction-label annotations were collected or modified for Phase 3.7; no
+additional manual labeling was requested.
 
-## Blind relabel agreement
+## Blind relabel agreement (not pursued)
 
-Second-pass labels are pending. Run `python scripts/relabel_check.py` to serve 20
-previously labeled jobs without exposing the original answers; the script reports
-agreement and Cohen's kappa after the second labels are entered.
+No second-pass relabeling was performed and no relabel rows were added.
 
 ## Phase 3.5 scoring-quality diagnostics
 
@@ -212,7 +209,7 @@ The filter keeps **2,538 / 3,297** TECH jobs and removes **759**. Seeded sample 
 - Staff Research Engineer, Multi-Agent Scaling
 - Test Automation Engineer
 
-### Explanation validator audit (Phase 3.6 regeneration)
+### Explanation validator audit (Phase 3.6 regeneration; historical)
 
 The seeded sample contains 100 labeled TECH matches. All 100 explanations were regenerated locally from saved components and stored with provenance `template`; LLM-generated=0. No external LLM request was made (not a rate-limit event). Validator rejected **0 / 100 (0%)** generated explanations; ungrounded-skill share was **0 / 100 (0%)**. LLM-only rejection and grounding rates are N/A because no LLM explanations were generated.
 
@@ -226,7 +223,10 @@ The five examples below are prior blank saved explanations, rejected before rege
 | 275 | Applied AI Engineer | `[empty]` | Explanation must contain 2 or 3 sentences. |
 | 304 | Senior React Full-stack Developer | `[empty]` | Explanation must contain 2 or 3 sentences. |
 
-## Phase 3.6 scoring cleanup and semantic-fit experiment
+## Phase 3.6 scoring cleanup and semantic-fit experiment (historical)
+
+The Phase 3.7 required-skill score below supersedes this scoring definition and its
+semantic-fit weight.
 
 The displayed skill-match raw score is `0.85 * required_skill_coverage + 0.15 * semantic_fit`, renormalized over non-null components, then mapped through the saved monotone calibration to 0-100. Nice-to-have skills are excluded from the percentage and shown only as bonus information. `level_fit` and `location_fit` remain separate eligibility outputs. Legacy scoring remains available with `MATCH_SCORE_MODE=legacy`.
 
@@ -251,11 +251,10 @@ The safer target-domain rule now keeps label-2 jobs **18 / 29** and label >= 1 j
 | Template (local regeneration) | 100 | 0 / 100 (0%) | 0 / 100 (0%) |
 | LLM | 0 | N/A | N/A |
 
-### Frozen holdout
+### Frozen holdout (unchanged; not used in Phase 3.7)
 
-A reproducible 40-job sample of new unlabeled TECH postings is stored only in `frozen_test_labels` (separate from the training `labels` table); it oversamples India and entry-level jobs. Label with `python scripts/label_tool.py --frozen`, then run `python scripts/evaluate.py --frozen-only` for holdout-only metrics.
-Do not fit weights, tune thresholds, or make model choices using these labels. `scripts/fit_weights.py` reads only the training `labels` table.
-Frozen holdout metrics are pending the user's independent labels.
+The existing 40 rows remain unlabeled and were not read or changed for this update.
+No frozen-set labeling or evaluation was performed.
 
 ### Limitations
 
@@ -265,3 +264,43 @@ Frozen holdout metrics are pending the user's independent labels.
 - Learned weights were unstable across bootstrap resamples; do not treat them as established production weights.
 - Nice-to-have coverage was null for 78% of labeled jobs.
 - Calibration, fixed-score, and component estimates have wide uncertainty with only 100 labels.
+
+## Phase 3.7 - Required-skill match_pct
+
+Displayed `match_pct` is calibrated IDF-weighted required-skill coverage only. Each required skill's IDF weight is clipped to `[0.5, 3.0]` before coverage is calculated. Semantic fit has score weight 0 but remains stored and available to retrieval; nice-to-have skills are excluded and returned as `bonus_skills_matched`.
+The isotonic mapping is fitted to out-of-fold predictions from the existing stratified 100-label sample. No other scoring parameter is fitted on labels. The versioned mapping note is: Rough display scale only; not a calibrated probability.
+
+All TECH jobs are scored. `GET /jobs` applies the configured domain filter by default; pass `domain_filter=false` to disable it.
+
+### Required-skill match_pct metrics (out-of-fold calibration)
+
+Labels: **100**; scored: **89**; null `match_pct`: **11**.
+
+| Metric | Value | n |
+|---|---:|---:|
+| AUC (label >= 1) | 0.685 | 89 |
+| AUC (label == 2) | 0.526 | 89 |
+| Spearman | 0.198 | 89 |
+| nDCG@10 | 0.394 | 89 |
+
+### Calibration table
+
+| Calibrated match_pct band | Jobs | Mean match_pct | Mean label | % label 2 |
+|---|---:|---:|---:|---:|
+| 0-20 | 0 | 0.00 | 0.000 | 0.0% |
+| 20-40 | 45 | 37.96 | 0.778 | 22.2% |
+| 40-60 | 2 | 50.96 | 1.000 | 50.0% |
+| 60-80 | 42 | 63.07 | 1.238 | 33.3% |
+| 80-100 | 0 | 0.00 | 0.000 | 0.0% |
+
+### Explanation provenance and faithfulness
+
+Seeded sample: **100**; LLM provenance: **15**; template provenance: **85**.
+Groq rate-limited the sample; LLM-only rejection and ungrounded-skill faithfulness numbers are **N/A**.
+
+### Limitations
+
+- Single labeler; N=100; stratified sample; no held-out set.
+- Semantic fit and nice-to-have showed no signal and are not part of `match_pct`.
+- Calibration is a rough display scale conditional on this sample, not a population probability.
+- TECH jobs in the current corpus: 3297; null scores remain unavailable rather than being replaced with zero.

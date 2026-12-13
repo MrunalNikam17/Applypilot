@@ -22,6 +22,7 @@ class Settings(BaseSettings):
         default="postgresql+psycopg://applypilot:applypilot@localhost:5432/applypilot"
     )
     redis_url: str = Field(default="redis://localhost:6379/0")
+    cors_allowed_origins: str = "http://localhost:5173"
 
     # Embeddings
     embedding_model: str = Field(default="BAAI/bge-small-en-v1.5")
@@ -45,10 +46,10 @@ class Settings(BaseSettings):
     match_idf_min_weight: float = Field(default=0.5, ge=0.0)
     match_idf_max_weight: float = Field(default=3.0, ge=0.0)
     match_skill_semantic_threshold: float = Field(default=0.95, ge=0.0, le=1.0)
-    match_weights_version: str = Field(default="v1", min_length=1, max_length=32)
+    match_weights_version: str = Field(default="v2", min_length=1, max_length=32)
     match_weights_file: Path | None = None
     match_score_mode: Literal["skill_match", "legacy"] = "skill_match"
-    match_skill_calibration_file: Path = Path("data/skill_match_calibration.json")
+    match_skill_calibration_file: Path = Path("data/skill_match_calibration_v2.json")
     match_required_skill_weight: float = Field(default=0.45, ge=0.0)
     match_nice_to_have_weight: float = Field(default=0.25, ge=0.0)
     match_semantic_weight: float = Field(default=0.15, ge=0.0)

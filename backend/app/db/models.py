@@ -241,7 +241,7 @@ class Match(Base):
     job_id: Mapped[int] = mapped_column(
         ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    score: Mapped[float] = mapped_column(Float, nullable=False)
+    score: Mapped[float | None] = mapped_column(Float, nullable=True)
     weights_version: Mapped[str] = mapped_column(
         String(64), nullable=False, default="legacy-v0", server_default="legacy-v0"
     )

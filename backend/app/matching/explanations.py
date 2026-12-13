@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -212,6 +212,7 @@ async def generate_grounded_explanation_with_source(
     *,
     llm_client: LLMClient | None = None,
     settings: Settings | None = None,
+    on_llm_error: Callable[[LLMClientError], None] | None = None,
 ) -> tuple[str, ExplanationSource]:
     """Generate a grounded explanation and identify whether it came from LLM or template."""
     config = settings or get_settings()
@@ -237,6 +238,8 @@ async def generate_grounded_explanation_with_source(
                 temperature=0.0,
             )
         except LLMClientError as exc:
+            if on_llm_error is not None:
+                on_llm_error(exc)
             logger.warning(
                 "Grounded explanation generation failed; using template (%s)",
                 type(exc).__name__,

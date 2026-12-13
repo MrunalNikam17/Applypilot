@@ -66,7 +66,7 @@ def embedding_fingerprint(model_name: str, text: str) -> str:
     return hashlib.sha256(f"{model_name}\0{text}".encode()).hexdigest()
 
 
-def load_embedding_model(model_name: str | None = None) -> object:
+def load_embedding_model(model_name: str | None = None) -> Any:
     """Load the configured Sentence Transformers model locally."""
     from sentence_transformers import SentenceTransformer
 

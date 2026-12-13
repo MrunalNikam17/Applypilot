@@ -68,7 +68,9 @@ def test_score_is_deterministic_for_identical_components_and_settings() -> None:
     assert calculate_weighted_score(components) == calculate_weighted_score(components)
 
 
-def test_display_match_score_excludes_nice_to_have_and_eligibility() -> None:
+def test_display_match_score_uses_only_required_skill_coverage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     components = {
         "required_skill_coverage": 0.2,
         "nice_to_have_coverage": 1.0,
@@ -77,9 +79,26 @@ def test_display_match_score_excludes_nice_to_have_and_eligibility() -> None:
         "location_fit": 1.0,
     }
 
+    monkeypatch.setattr(
+        "app.matching.scoring._calibrate_skill_match",
+        lambda raw_score, settings: raw_score * 100.0,
+    )
     score = calculate_match_score(components)
 
-    assert score == pytest.approx(58.1818)
+    assert score == 20.0
+    components["semantic_fit"] = 0.0
+    components["nice_to_have_coverage"] = 0.0
+    assert calculate_match_score(components) == 20.0
+
+
+def test_display_score_is_null_without_required_skills() -> None:
+    components = {
+        "required_skill_coverage": None,
+        "nice_to_have_coverage": 1.0,
+        "semantic_fit": 1.0,
+    }
+
+    assert calculate_match_score(components) is None
 
 
 def test_legacy_score_mode_preserves_full_component_scoring() -> None:

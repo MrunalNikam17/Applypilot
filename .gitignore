@@ -18,6 +18,7 @@ build/
 # Node / Frontend
 frontend/node_modules/
 frontend/dist/
+*.tsbuildinfo
 
 # Local data / artifacts
 *.db
