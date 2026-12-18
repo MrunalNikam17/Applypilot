@@ -45,7 +45,6 @@ function EligibilityChips({ eligibility }: { eligibility: JobSummary["eligibilit
 }
 
 function App() {
-  const publicDemo = import.meta.env.VITE_PUBLIC_DEMO === "true";
   const [page, setPage] = useState<Page>("search");
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [query, setQuery] = useState("");
@@ -298,6 +297,35 @@ function App() {
     }
   };
 
+  const loadSampleProfile = async () => {
+    try {
+      setProfileError("");
+      const sample = await api<Profile>("/profile/sample", { method: "POST" });
+      setProfile(sample);
+      setNotice("Sample profile loaded. Updating your matches...");
+      void pollMatchStatus();
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : "Could not load sample profile.");
+    }
+  };
+
+  const resetProfile = async () => {
+    try {
+      setProfileError("");
+      const cleared = await api<Profile>("/profile/reset", { method: "POST" });
+      setProfile(cleared);
+      setNotice("Profile reset.");
+      void pollMatchStatus();
+      void loadJobs();
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : "Could not reset profile.");
+    }
+  };
+
+  const isEmptyProfile = Boolean(
+    profile && profile.skills.length === 0 && profile.experience.length === 0 && profile.projects.length === 0
+  );
+
   return <div className="app-shell">
     <header className="topbar">
       <a className="brand" href="#" onClick={(event) => { event.preventDefault(); setPage("search"); setSelected(null); }}>
@@ -318,7 +346,7 @@ function App() {
     </div>}
     {(matchStatus.state === "failed" || matchStatusError) && <div className="match-progress failed" role="alert">
       <span>{matchStatusError || "Match updates did not finish."}</span>
-      {!publicDemo && <button className="button secondary" onClick={() => void retryMatchRecompute()}>Retry</button>}
+      <button className="button secondary" onClick={() => void retryMatchRecompute()}>Retry</button>
     </div>}
 
     {notice && <div className="toast" role="status"><span>{notice}</span><button aria-label="Dismiss" onClick={() => setNotice("")}>×</button></div>}
@@ -356,7 +384,7 @@ function App() {
         {detailError && <ErrorMessage message={detailError} retry={() => {
           if (failedDetailId !== null) void openJob(failedDetailId);
         }} />}
-        {selected ? <JobDetailView detail={selected} readOnly={publicDemo} onSave={() => void saveApplication(selected.job_id)} /> :
+        {selected ? <JobDetailView detail={selected} onSave={() => void saveApplication(selected.job_id)} /> :
           loadingJobs && jobs.length === 0 ? <Skeletons /> : jobError ? <ErrorMessage message={jobError} retry={() => void loadJobs()} /> : jobs.length === 0 ?
             <div className="empty-state"><div className="empty-icon">⌕</div><h3>No roles found</h3><p>Try changing your search or filters to see more opportunities.</p><button className="button secondary" onClick={() => { setQuery(""); setLocation(""); setRemote(""); setSeniority(""); }}>Clear filters</button></div> :
             <div className="job-layout"><div className="job-list">{jobs.map((job) =>
@@ -396,60 +424,61 @@ function App() {
       </section>}
 
       {page === "profile" && <section className="page-section">
-        <div className="page-title"><div className="eyebrow">YOUR EXPERIENCE</div><h1>Profile</h1><p>{publicDemo ? "View the fictitious profile used by this public demo." : "Keep your skills and evidence up to date to improve your matches."}</p></div>
-        {publicDemo && <div className="notice"><strong>Public demo profile</strong><span>Editing is disabled so this shared profile remains unchanged.</span></div>}
+        <div className="page-title"><div className="eyebrow">YOUR EXPERIENCE</div><h1>Profile</h1><p>Keep your skills and notes up to date to improve your matches.</p></div>
         {profileError && <ErrorMessage message={profileError} retry={() => void loadProfile()} />}
         {!profile ? <div className="content-card"><Skeletons /></div> : <>
-          <div className="content-card upload-card"><div><h2>Import your resume</h2><p className="muted">{publicDemo ? "Resume uploads are disabled on the public demo." : "PDF only. Parsed details are editable before you use them."}</p></div>
-            {!publicDemo && <label className="button secondary upload-button">Upload PDF<input type="file" accept="application/pdf,.pdf" onChange={(event) => void uploadResume(event.target.files?.[0])} /></label>}
+          {isEmptyProfile && <div className="content-card upload-card"><div><h2>Upload your resume (PDF) or add your skills</h2><p className="muted">Start from a PDF resume, add skills with autocomplete below, or try a sample profile.</p></div>
+            <button className="button secondary" onClick={() => void loadSampleProfile()}>Load sample profile</button>
+          </div>}
+          <div className="content-card upload-card"><div><h2>Import your resume</h2><p className="muted">PDF only (max 5 MB). Parsed details are editable before you save.</p></div>
+            <label className="button secondary upload-button">Upload PDF<input type="file" accept="application/pdf,.pdf" onChange={(event) => void uploadResume(event.target.files?.[0])} /></label>
           </div>
-          <div className="content-card"><div className="section-heading"><div><h2>Skills ({profile.skills.length} / 100)</h2><p className="muted">{publicDemo ? "The shared fictitious profile is read-only." : "Every skill in your profile counts equally toward matching. Optionally note where you used it."}</p></div>
-            {!publicDemo && <button className="button secondary" disabled={profile.skills.length >= 100} onClick={() => setProfile({ ...profile, skills: [...profile.skills, { canonical: "", source_terms: [], evidence_refs: [], is_custom: false }] })}>+ Add skill</button>}</div>
+          <div className="content-card"><div className="section-heading"><div><h2>Skills ({profile.skills.length} / 100)</h2><p className="muted">Every skill in your profile counts equally toward matching. Optionally note where you used it.</p></div>
+            <button className="button secondary" disabled={profile.skills.length >= 100} onClick={() => setProfile({ ...profile, skills: [...profile.skills, { canonical: "", source_terms: [], evidence_refs: [], is_custom: false }] })}>+ Add skill</button></div>
             {taxonomy && <datalist id="skills-taxonomy-options">{taxonomy.skills.map((name) => <option key={name} value={name} />)}</datalist>}
             {profile.skills.length >= 100 && <p className="muted">Maximum 100 skills per profile reached.</p>}
-            {profile.skills.length === 0 ? <EmptyLine text={publicDemo ? "No skills are listed in the fictitious profile." : "No skills yet. Add them or upload a resume."} /> : <div className="skill-editor">{profile.skills.map((skill, index) => {
+            {profile.skills.length === 0 ? <EmptyLine text="No skills yet. Upload your resume (PDF), add skills, or load the sample profile." /> : <div className="skill-editor">{profile.skills.map((skill, index) => {
               const isCustom = Boolean(skill.canonical.trim()) && (skill.is_custom || (taxonomy ? normalizeSkillName(skill.canonical).isCustom : false));
-              return publicDemo
-                ? <div className="skill-edit-row" key={index}><div><span className="eyebrow">Skill</span><strong>{skill.canonical}</strong></div><div><span className="eyebrow">Where I used it</span><strong>{skill.evidence_refs.join(", ") || "Optional"}</strong></div></div>
-                : <div className="skill-edit-row" key={index}><label>Skill<input list="skills-taxonomy-options" value={skill.canonical} onChange={(event) => updateSkill(index, "canonical", event.target.value)} onBlur={() => normalizeSkillAt(index)} placeholder="e.g. Python" />{isCustom && <small className="custom-skill-note">Not in our skill list, so it won&apos;t match jobs.</small>}</label>
-                  <label>Where I used it (optional)<input value={skill.evidence_refs.join(", ")} onChange={(event) => updateSkill(index, "evidence_refs", event.target.value)} placeholder="e.g. YouTubeRAG project, internship" /></label>
-                  <button className="icon-button" aria-label={`Remove ${skill.canonical || "skill"}`} onClick={() => setProfile({ ...profile, skills: profile.skills.filter((_, itemIndex) => itemIndex !== index) })}>×</button>
-                </div>;
+              return <div className="skill-edit-row" key={index}><label>Skill<input list="skills-taxonomy-options" value={skill.canonical} onChange={(event) => updateSkill(index, "canonical", event.target.value)} onBlur={() => normalizeSkillAt(index)} placeholder="e.g. Python" />{isCustom && <small className="custom-skill-note">Not in our skill list, so it won&apos;t match jobs.</small>}</label>
+                <label>Where I used it (optional)<input value={skill.evidence_refs.join(", ")} onChange={(event) => updateSkill(index, "evidence_refs", event.target.value)} placeholder="e.g. YouTubeRAG project, internship" /></label>
+                <button className="icon-button" aria-label={`Remove ${skill.canonical || "skill"}`} onClick={() => setProfile({ ...profile, skills: profile.skills.filter((_, itemIndex) => itemIndex !== index) })}>×</button>
+              </div>;
             })}</div>}
           </div>
           <div className="content-card"><h2>Experience & projects</h2><div className="record-grid">
             {[...profile.experience.map((record) => ({ record, kind: "Experience" })), ...profile.projects.map((record) => ({ record, kind: "Project" }))].map(({ record, kind }, index) =>
               <div className="record-card" key={`${kind}-${String(record.id ?? index)}`}><span className="eyebrow">{kind}</span><strong>{String(record.role ?? record.name ?? "Untitled")}</strong><span>{String(record.company ?? record.description ?? "")}</span><code>{String(record.id ?? "No evidence ID")}</code></div>)}
-            {!profile.experience.length && !profile.projects.length && <EmptyLine text="No experience or project evidence records are available." />}
+            {!profile.experience.length && !profile.projects.length && <EmptyLine text="No experience or project records are listed." />}
           </div></div>
-          {!publicDemo && <div className="form-actions"><button className="button primary" onClick={() => void saveProfile()}>Save profile</button></div>}
+          <div className="form-actions">
+            <button className="button secondary" onClick={() => void resetProfile()}>Reset my profile</button>
+            <button className="button primary" onClick={() => void saveProfile()}>Save profile</button>
+          </div>
         </>}
       </section>}
 
       {page === "tracker" && <section className="page-section">
         <div className="page-title"><div className="eyebrow">KEEP IT ORGANIZED</div><h1>Application tracker</h1><p>Save roles and keep notes on every application.</p></div>
         <div className="filter-toolbar"><span>{applications.length} tracked roles</span><select aria-label="Filter application status" value={trackerFilter} onChange={(event) => setTrackerFilter(event.target.value)}><option value="">All statuses</option>{statuses.map((status) => <option key={status} value={status}>{status}</option>)}</select></div>
-        {pageError ? <ErrorMessage message={pageError} retry={() => setPageRefresh((value) => value + 1)} /> : applications.length === 0 ? <div className="empty-state"><div className="empty-icon">✓</div><h3>Your tracker is ready</h3><p>{publicDemo ? "The public demo tracker is read-only." : "Save a job from its details to keep it here."}</p><button className="button primary" onClick={() => setPage("search")}>Explore jobs</button></div> :
+        {pageError ? <ErrorMessage message={pageError} retry={() => setPageRefresh((value) => value + 1)} /> : applications.length === 0 ? <div className="empty-state"><div className="empty-icon">✓</div><h3>Your tracker is ready</h3><p>Save a job from its details to keep it here.</p><button className="button primary" onClick={() => setPage("search")}>Explore jobs</button></div> :
           <div className="tracker-list">{applications.map((item) =>
             <article className="tracker-card" key={item.id}><div className="tracker-heading"><div><h3>{item.title}</h3><p>{item.company}</p></div><a className="text-link" href={item.url} target="_blank" rel="noreferrer">Original posting ↗</a></div>
-              {publicDemo
-                ? <div className="tracker-controls"><span>Status: {item.status}</span><p>Notes: {item.notes || "None"}</p></div>
-                : <div className="tracker-controls"><label>Status<select value={item.status} onChange={(event) => void updateApplication(item.id, { status: event.target.value as ApplicationStatus })}>{statuses.map((status) => <option key={status} value={status}>{status}</option>)}</select></label>
-                  <label className="notes-field">Notes<textarea value={item.notes} onChange={(event) => setApplications((all) => all.map((app) => app.id === item.id ? { ...app, notes: event.target.value } : app))} onBlur={(event) => void updateApplication(item.id, { notes: event.target.value })} placeholder="Add a note or follow-up reminder..." /></label></div>}
+              <div className="tracker-controls"><label>Status<select value={item.status} onChange={(event) => void updateApplication(item.id, { status: event.target.value as ApplicationStatus })}>{statuses.map((status) => <option key={status} value={status}>{status}</option>)}</select></label>
+                <label className="notes-field">Notes<textarea value={item.notes} onChange={(event) => setApplications((all) => all.map((app) => app.id === item.id ? { ...app, notes: event.target.value } : app))} onBlur={(event) => void updateApplication(item.id, { notes: event.target.value })} placeholder="Add a note or follow-up reminder..." /></label></div>
             </article>)}</div>}
       </section>}
     </main>
-    <footer><span>ApplyPilot</span><span>Demo uses sample data. First load may take about a minute.</span></footer>
+    <footer><span>ApplyPilot</span><span>Your profile is stored anonymously in this demo and deleted after 14 days of inactivity.</span></footer>
   </div>;
 }
 
-function JobDetailView({ detail, readOnly, onSave }: { detail: JobDetail; readOnly: boolean; onSave: () => void }) {
+function JobDetailView({ detail, onSave }: { detail: JobDetail; onSave: () => void }) {
   const matched = detail.components.matched_skills ?? [];
   const missing = detail.components.missing_skills ?? [];
   return <article className={`detail-card ${detail.is_stale ? "stale" : ""}`}>
     {detail.is_stale && <p className="stale-note">Showing the previous match while your profile updates.</p>}
     <div className="detail-top"><div><div className="eyebrow">{detail.domain.replaceAll("_", " ")} ROLE</div><h2>{detail.title}</h2><p>{detail.company} · {detail.location || "Location not listed"}</p></div><MatchBadge band={detail.match_band} percentage={detail.match_pct} reason={detail.reason} /></div>
-    <div className="detail-actions">{!readOnly && <button className="button secondary" onClick={onSave}>＋ Save to tracker</button>}<a className="button primary" href={detail.url} target="_blank" rel="noreferrer">Apply at original posting ↗</a></div>
+    <div className="detail-actions"><button className="button secondary" onClick={onSave}>＋ Save to tracker</button><a className="button primary" href={detail.url} target="_blank" rel="noreferrer">Apply at original posting ↗</a></div>
     <div className="eligibility-section"><h3>Eligibility</h3><EligibilityChips eligibility={detail.eligibility} /></div>
     <div className="explanation-box"><span className="eyebrow">WHY THIS MATCH</span><p>{detail.explanation || "No explanation is available for this role."}</p></div>
     <div className="detail-columns">

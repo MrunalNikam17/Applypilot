@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
@@ -31,9 +31,9 @@ from app.matching.scoring import (
     effective_weights_version,
     job_content_hashes,
     persist_match_computations,
-    profile_hash_for,
+    profile_cache_hash_for,
 )
-from app.profile.routes import DEFAULT_PROFILE_USER_ID
+from app.profile.visitor import get_or_create_profile
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["matches"])
@@ -124,12 +124,14 @@ class JobDetailResponse(MatchBreakdownResponse):
     min_exp: float | None
 
 
-def _local_profile(db: Session) -> Profile:
-    profile = db.scalar(
-        select(Profile).where(Profile.user_id == DEFAULT_PROFILE_USER_ID)
+def _local_profile(db: Session, request: Request) -> Profile:
+    profile = get_or_create_profile(
+        db,
+        request,
+        create_visitor=True,
+        settings=get_settings(),
     )
-    if profile is None:
-        raise HTTPException(status_code=404, detail="Profile not found.")
+    db.commit()
     return profile
 
 
@@ -277,6 +279,7 @@ def _public_score_components(components: dict[str, Any]) -> dict[str, Any]:
 
 @router.post("/matches/compute", response_model=MatchComputeResponse)
 def post_compute_matches(
+    request: Request,
     db: Session = Depends(get_db),
     batch_size: int = Query(default=100, ge=1, le=500),
     max_jobs: int | None = Query(default=None, ge=1),
@@ -284,7 +287,7 @@ def post_compute_matches(
 ) -> MatchComputeResponse:
     """Compute eligible matches in committed batches; repeated calls resume safely."""
     started = time.perf_counter()
-    profile = _local_profile(db)
+    profile = _local_profile(db, request)
     settings = get_settings()
     jobs = db.scalars(
         select(Job).where(Job.is_tech.is_(True)).order_by(Job.id)
@@ -301,7 +304,7 @@ def post_compute_matches(
             total_time_seconds=round(time.perf_counter() - started, 3),
         )
 
-    profile_hash = profile_hash_for(db, profile)
+    profile_hash = profile_cache_hash_for(db, profile)
     weights_version = effective_weights_version(settings)
     content_hashes = job_content_hashes(db, jobs)
     cached_job_ids: set[int] = set()
@@ -332,6 +335,7 @@ def post_compute_matches(
             profile,
             settings=settings,
             job_ids=set(pending_job_ids),
+            skip_semantic=not profile.is_owner,
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -365,8 +369,9 @@ def post_compute_matches(
 
 
 @router.get("/matches/status", response_model=MatchStatusResponse)
-def get_match_status(db: Session = Depends(get_db)) -> MatchStatusResponse:
-    status = db.get(MatchRecomputeStatus, 1)
+def get_match_status(request: Request, db: Session = Depends(get_db)) -> MatchStatusResponse:
+    profile = _local_profile(db, request)
+    status = db.get(MatchRecomputeStatus, profile.id)
     if status is None:
         return MatchStatusResponse(
             state="idle",
@@ -388,10 +393,11 @@ def get_match_status(db: Session = Depends(get_db)) -> MatchStatusResponse:
     status_code=202,
 )
 def post_recompute_matches(
+    request: Request,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> MatchStatusResponse:
-    profile = _local_profile(db)
+    profile = _local_profile(db, request)
     run_id = schedule_match_recompute(db, profile.id)
     background_tasks.add_task(
         run_profile_match_recompute,
@@ -399,7 +405,7 @@ def post_recompute_matches(
         get_background_engine(db),
         run_id,
     )
-    status = db.get(MatchRecomputeStatus, 1)
+    status = db.get(MatchRecomputeStatus, profile.id)
     if status is None:
         raise RuntimeError("Recomputation status was not persisted.")
     return MatchStatusResponse(
@@ -412,6 +418,7 @@ def post_recompute_matches(
 
 @router.get("/jobs", response_model=MatchListResponse)
 def get_jobs(
+    request: Request,
     db: Session = Depends(get_db),
     q: str | None = Query(default=None, max_length=200),
     location_bucket: Literal[
@@ -448,8 +455,8 @@ def get_jobs(
                 detail="filters must be valid JSON with supported filter names.",
             ) from exc
 
-    profile = _local_profile(db)
-    profile_hash = profile_hash_for(db, profile)
+    profile = _local_profile(db, request)
+    profile_hash = profile_cache_hash_for(db, profile)
     settings = get_settings().model_copy(
         update={
             "retrieval_max_min_exp_years": None,
@@ -575,12 +582,13 @@ def get_jobs(
 @router.get("/jobs/{job_id}", response_model=JobDetailResponse)
 async def get_job_detail(
     job_id: int,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> JobDetailResponse:
     """Return posting details, score components, eligibility, and explanation."""
-    profile = _local_profile(db)
+    profile = _local_profile(db, request)
     settings = get_settings()
-    profile_hash = profile_hash_for(db, profile)
+    profile_hash = profile_cache_hash_for(db, profile)
     weights_version = effective_weights_version(settings)
     row = db.execute(
         select(Match, Job)
@@ -606,6 +614,7 @@ async def get_job_detail(
             profile,
             settings=settings,
             job_ids={job_id},
+            skip_semantic=not profile.is_owner,
         )
         if refreshed:
             persist_match_computations(db, profile.id, refreshed)
@@ -655,10 +664,11 @@ async def get_job_detail(
 @router.get("/jobs/{job_id}/match", response_model=MatchBreakdownResponse)
 async def get_job_match(
     job_id: int,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> MatchBreakdownResponse:
     """Retain the original match-breakdown endpoint."""
-    detail = await get_job_detail(job_id, db)
+    detail = await get_job_detail(job_id, request, db)
     return MatchBreakdownResponse(
         job_id=detail.job_id,
         title=detail.title,

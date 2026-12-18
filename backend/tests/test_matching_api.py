@@ -59,6 +59,7 @@ def matching_client(
         profile = Profile(
             user_id=DEFAULT_PROFILE_USER_ID,
             raw_resume_text="",
+            is_owner=True,
             parsed_json={
                 "skills": [
                     {

@@ -190,6 +190,7 @@ def seed_demo(db: Session) -> bool:
     profile = Profile(
         user_id=DEFAULT_PROFILE_USER_ID,
         raw_resume_text=RESUME_TEXT,
+        is_owner=True,
         parsed_json=parsed_profile,
         embedding=vectors["profile"],
         embedding_hash=embedding_fingerprint(MODEL_NAME, demo_embedding_texts()["profile"]),

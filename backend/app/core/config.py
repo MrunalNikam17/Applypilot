@@ -64,12 +64,15 @@ class Settings(BaseSettings):
     match_strong_band_threshold: float = Field(default=60.0, ge=0.0, le=100.0)
     match_moderate_band_threshold: float = Field(default=30.0, ge=0.0, le=100.0)
 
-    # Public deployment safety
+    # Public deployment safety & visitor limits
     environment: Literal["local", "staging", "production"] = "local"
     public_demo: bool = False
     public_llm_enabled: bool = False
     public_profile_editing_enabled: bool = True
     rate_limit_requests_per_minute: int = Field(default=60, ge=1)
+    rate_limit_per_profile_per_minute: int = Field(default=60, ge=1)
+    max_profiles_per_ip_per_day: int = Field(default=20, ge=1)
+    visitor_profile_ttl_days: int = Field(default=14, ge=1)
 
     # LLM Provider (OpenAI-compatible; defaults to Groq)
     llm_base_url: str = Field(default="https://api.groq.com/openai/v1")

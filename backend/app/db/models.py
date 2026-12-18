@@ -178,6 +178,13 @@ class Profile(Base):
     )
     embedding: Mapped[list[float] | None] = mapped_column(VectorType(384), nullable=True)
     embedding_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    is_owner: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    created_ip: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    last_active_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -259,11 +266,13 @@ class Match(Base):
 
 
 class MatchRecomputeStatus(Base):
-    """Singleton progress record for profile-triggered match recomputation."""
+    """Per-profile progress record for background match recomputation."""
 
     __tablename__ = "match_recompute_status"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), primary_key=True
+    )
     run_id: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     state: Mapped[str] = mapped_column(String(16), nullable=False, default="idle")
     processed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

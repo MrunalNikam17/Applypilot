@@ -15,6 +15,7 @@ from sqlalchemy.pool import StaticPool
 
 import app.api.main as main_module
 import app.profile.routes as profile_routes
+import app.profile.visitor as visitor_module
 from app.core.config import Settings
 from app.db.base import Base
 from app.db.models import Profile
@@ -22,6 +23,8 @@ from app.db.session import get_db
 from app.extraction.llm_client import LLMClient
 from app.matching.explanations import generate_grounded_explanation_with_source
 from app.profile.routes import DEFAULT_PROFILE_USER_ID
+
+VISITOR_UUID = "11111111-1111-4111-8111-111111111111"
 
 
 @pytest.fixture
@@ -32,13 +35,15 @@ def public_client(
         _env_file=None,
         environment="production",
         public_demo=True,
-        public_profile_editing_enabled=False,
+        public_profile_editing_enabled=True,
         public_llm_enabled=False,
-        rate_limit_requests_per_minute=1,
+        rate_limit_requests_per_minute=20,
+        rate_limit_per_profile_per_minute=20,
         cors_allowed_origins="https://demo.example",
     )
     monkeypatch.setattr(main_module, "get_settings", lambda: settings)
     monkeypatch.setattr(profile_routes, "get_settings", lambda: settings)
+    monkeypatch.setattr(visitor_module, "get_settings", lambda: settings)
 
     engine = create_engine(
         "sqlite://",
@@ -59,6 +64,7 @@ def public_client(
             Profile(
                 user_id=DEFAULT_PROFILE_USER_ID,
                 raw_resume_text="",
+                is_owner=True,
                 parsed_json={
                     "skills": [],
                     "sections": {},
@@ -75,38 +81,39 @@ def public_client(
     engine.dispose()
 
 
-def test_health_and_rate_limiting(public_client: TestClient) -> None:
-    first = public_client.get("/health")
-    second = public_client.get("/health")
+def test_health_and_rate_limiting(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = Settings(
+        _env_file=None,
+        environment="production",
+        public_demo=True,
+        rate_limit_requests_per_minute=1,
+        rate_limit_per_profile_per_minute=5,
+        cors_allowed_origins="https://demo.example",
+    )
+    monkeypatch.setattr(main_module, "get_settings", lambda: settings)
+    app = main_module.create_app()
+    with TestClient(app) as client:
+        first = client.get("/health")
+        second = client.get("/health")
     assert first.status_code == 200
     assert second.status_code == 429
     assert "Too many requests" in second.text
 
 
-def test_public_profile_editing_is_disabled(public_client: TestClient) -> None:
-    response = public_client.put(
-        "/profile",
-        json={"skills": [], "sections": {}, "experience": [], "projects": [], "education": []},
-    )
-    assert response.status_code == 403
-
-
-def test_public_demo_blocks_all_state_changing_endpoints(
+def test_public_demo_allows_profile_scoped_writes_and_blocks_global_compute(
     public_client: TestClient,
 ) -> None:
-    mutations = [
-        ("POST", "/applications", {"job_id": 1}),
-        ("PATCH", "/applications/1", {"status": "applied"}),
-        ("POST", "/matches/compute", None),
-        ("POST", "/matches/recompute", None),
-        ("PUT", "/profile", {"skills": []}),
-        ("POST", "/profile/resume", None),
-    ]
-
-    for method, path, payload in mutations:
-        response = public_client.request(method, path, json=payload)
-        assert response.status_code == 403
-        assert "read-only" in response.text
+    allowed = public_client.put(
+        "/profile",
+        headers={"X-Profile-Id": VISITOR_UUID},
+        json={"skills": [], "sections": {}, "experience": [], "projects": [], "education": []},
+    )
+    blocked = public_client.post(
+        "/matches/compute",
+        headers={"X-Profile-Id": VISITOR_UUID},
+    )
+    assert allowed.status_code == 200
+    assert blocked.status_code == 403
 
 
 def test_public_demo_explanation_never_calls_llm() -> None:
@@ -164,7 +171,7 @@ def test_profile_upload_is_pdf_only_and_bounded(public_client: TestClient) -> No
     text_response = public_client.post(
         "/profile/resume",
         content=b"not a pdf",
-        headers={"content-type": "text/plain"},
+        headers={"content-type": "text/plain", "X-Profile-Id": VISITOR_UUID},
     )
     oversized_response = public_client.post(
         "/profile/resume",
@@ -172,7 +179,8 @@ def test_profile_upload_is_pdf_only_and_bounded(public_client: TestClient) -> No
         headers={
             "content-type": "application/pdf",
             "content-length": "5242881",
+            "X-Profile-Id": VISITOR_UUID,
         },
     )
-    assert text_response.status_code == 403
-    assert oversized_response.status_code in {403, 429}
+    assert text_response.status_code == 415
+    assert oversized_response.status_code == 413

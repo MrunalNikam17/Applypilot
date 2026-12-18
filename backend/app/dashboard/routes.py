@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,8 +12,8 @@ from app.db.models import Match, Profile, SkillStats
 from app.db.session import get_db
 from app.matching.improvement import rank_missing_skill_suggestions
 from app.matching.presentation import MatchBand, match_band
-from app.matching.scoring import effective_weights_version, profile_hash_for
-from app.profile.routes import DEFAULT_PROFILE_USER_ID
+from app.matching.scoring import effective_weights_version, profile_cache_hash_for
+from app.profile.visitor import get_or_create_profile
 
 router = APIRouter(tags=["dashboard"])
 
@@ -43,12 +43,14 @@ class SkillGapResponse(BaseModel):
     items: list[SkillGapItem]
 
 
-def _profile(db: Session) -> Profile:
-    profile = db.scalar(
-        select(Profile).where(Profile.user_id == DEFAULT_PROFILE_USER_ID)
+def _profile(db: Session, request: Request) -> Profile:
+    profile = get_or_create_profile(
+        db,
+        request,
+        create_visitor=True,
+        settings=get_settings(),
     )
-    if profile is None:
-        raise HTTPException(status_code=404, detail="Profile not found.")
+    db.commit()
     return profile
 
 
@@ -61,11 +63,11 @@ def _current_matches(db: Session, profile: Profile) -> list[Match]:
 
 
 @router.get("/dashboard", response_model=DashboardResponse)
-def get_dashboard(db: Session = Depends(get_db)) -> DashboardResponse:
-    profile = _profile(db)
+def get_dashboard(request: Request, db: Session = Depends(get_db)) -> DashboardResponse:
+    profile = _profile(db, request)
     matches = _current_matches(db, profile)
     settings = get_settings()
-    current_hash = profile_hash_for(db, profile)
+    current_hash = profile_cache_hash_for(db, profile)
     weights_version = effective_weights_version(settings)
     distribution: dict[MatchBand, int] = {
         "strong": 0,
@@ -94,11 +96,12 @@ def get_dashboard(db: Session = Depends(get_db)) -> DashboardResponse:
 
 @router.get("/dashboard/skill-gaps", response_model=SkillGapResponse)
 def get_skill_gaps(
+    request: Request,
     limit: int = Query(default=10, ge=1, le=50),
     top_matches: int = Query(default=100, ge=1, le=500),
     db: Session = Depends(get_db),
 ) -> SkillGapResponse:
-    matches = _current_matches(db, _profile(db))[:top_matches]
+    matches = _current_matches(db, _profile(db, request))[:top_matches]
     missing_counts: dict[str, int] = {}
     missing_skills: list[dict[str, Any]] = []
     for match in matches:

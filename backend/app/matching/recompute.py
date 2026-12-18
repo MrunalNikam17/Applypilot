@@ -17,7 +17,7 @@ from app.matching.scoring import (
     effective_weights_version,
     job_content_hashes,
     persist_match_computations,
-    profile_hash_for,
+    profile_cache_hash_for,
 )
 
 logger = logging.getLogger(__name__)
@@ -33,14 +33,14 @@ def get_background_engine(db: Session) -> Engine:
 
 
 def schedule_match_recompute(db: Session, profile_id: int) -> int:
-    """Persist a new running status and return its generation token."""
+    """Persist a new running status for `profile_id` and return its generation token."""
     total = int(
         db.scalar(select(func.count(Job.id)).where(Job.is_tech.is_(True))) or 0
     )
-    status = db.get(MatchRecomputeStatus, 1)
+    status = db.get(MatchRecomputeStatus, profile_id)
     if status is None:
         status = MatchRecomputeStatus(
-            id=1,
+            profile_id=profile_id,
             run_id=0,
             state="idle",
             processed=0,
@@ -59,6 +59,7 @@ def schedule_match_recompute(db: Session, profile_id: int) -> int:
 
 def _update_status(
     bind: Engine,
+    profile_id: int,
     run_id: int,
     *,
     state: str | None = None,
@@ -67,7 +68,7 @@ def _update_status(
 ) -> bool:
     factory = sessionmaker(bind=bind, autoflush=False, expire_on_commit=False)
     with factory() as db:
-        status = db.get(MatchRecomputeStatus, 1)
+        status = db.get(MatchRecomputeStatus, profile_id)
         if status is None or status.run_id != run_id:
             return False
         if state is not None:
@@ -80,10 +81,10 @@ def _update_status(
         return True
 
 
-def _is_current_run(db: Session, run_id: int) -> bool:
+def _is_current_run(db: Session, profile_id: int, run_id: int) -> bool:
     result = db.execute(
         select(MatchRecomputeStatus.run_id, MatchRecomputeStatus.state).where(
-            MatchRecomputeStatus.id == 1
+            MatchRecomputeStatus.profile_id == profile_id
         )
     ).one_or_none()
     return result is not None and result.run_id == run_id and result.state == "running"
@@ -99,11 +100,11 @@ def run_profile_match_recompute(
         factory = sessionmaker(bind=bind, autoflush=False, expire_on_commit=False)
         try:
             with factory() as db:
-                if not _is_current_run(db, run_id):
+                if not _is_current_run(db, profile_id, run_id):
                     return
                 profile = db.get(Profile, profile_id)
                 if profile is None:
-                    _update_status(bind, run_id, state="failed")
+                    _update_status(bind, profile_id, run_id, state="failed")
                     return
                 settings = get_settings()
                 jobs = db.scalars(
@@ -111,7 +112,7 @@ def run_profile_match_recompute(
                 ).all()
                 total = len(jobs)
                 input_hashes = job_content_hashes(db, jobs)
-                current_profile_hash = profile_hash_for(db, profile)
+                current_profile_hash = profile_cache_hash_for(db, profile)
                 weights_version = effective_weights_version(settings)
                 existing_matches = {
                     row.job_id: row
@@ -136,6 +137,7 @@ def run_profile_match_recompute(
                 processed_before_compute = len(cached_job_ids)
                 _update_status(
                     bind,
+                    profile_id,
                     run_id,
                     processed=processed_before_compute,
                     total=total,
@@ -143,6 +145,7 @@ def run_profile_match_recompute(
                 if not pending_job_ids:
                     _update_status(
                         bind,
+                        profile_id,
                         run_id,
                         state="done",
                         processed=total,
@@ -150,17 +153,26 @@ def run_profile_match_recompute(
                     )
                     return
 
-                computations = compute_profile_matches(
-                    db,
-                    profile,
-                    settings=settings,
-                    job_ids=pending_job_ids,
-                )
-                if not _is_current_run(db, run_id):
+                if not profile.is_owner:
+                    computations = compute_profile_matches(
+                        db,
+                        profile,
+                        settings=settings,
+                        job_ids=pending_job_ids,
+                        skip_semantic=True,
+                    )
+                else:
+                    computations = compute_profile_matches(
+                        db,
+                        profile,
+                        settings=settings,
+                        job_ids=pending_job_ids,
+                    )
+                if not _is_current_run(db, profile_id, run_id):
                     db.rollback()
                     return
                 db.refresh(profile)
-                if profile_hash_for(db, profile) != current_profile_hash:
+                if profile_cache_hash_for(db, profile) != current_profile_hash:
                     db.rollback()
                     return
                 if len(computations) != len(pending_job_ids):
@@ -171,6 +183,7 @@ def run_profile_match_recompute(
                     def progress_callback(count: int) -> None:
                         _update_status(
                             bind,
+                            profile_id,
                             run_id,
                             processed=processed_before_compute + count,
                             total=total,
@@ -182,12 +195,13 @@ def run_profile_match_recompute(
                     commit=False,
                     progress_callback=progress_callback,
                 )
-                if not _is_current_run(db, run_id):
+                if not _is_current_run(db, profile_id, run_id):
                     db.rollback()
                     return
                 db.commit()
                 _update_status(
                     bind,
+                    profile_id,
                     run_id,
                     state="done",
                     processed=total,
@@ -199,4 +213,4 @@ def run_profile_match_recompute(
                 profile_id,
                 run_id,
             )
-            _update_status(bind, run_id, state="failed")
+            _update_status(bind, profile_id, run_id, state="failed")

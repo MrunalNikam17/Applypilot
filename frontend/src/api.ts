@@ -110,19 +110,54 @@ export interface DashboardData {
   };
 }
 
+const PROFILE_ID_STORAGE_KEY = "applypilot.profile_id";
+
+function generateUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (char) => {
+    const rand = Math.floor(Math.random() * 16);
+    const value = char === "x" ? rand : (rand & 0x3) | 0x8;
+    return value.toString(16);
+  });
+}
+
+export function getVisitorProfileId(): string {
+  if (typeof window === "undefined" || !window.localStorage) {
+    return generateUuid();
+  }
+  const existing = window.localStorage.getItem(PROFILE_ID_STORAGE_KEY);
+  if (existing && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(existing)) {
+    return existing;
+  }
+  const created = generateUuid();
+  window.localStorage.setItem(PROFILE_ID_STORAGE_KEY, created);
+  return created;
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
+  const headers = new Headers(init?.headers);
+  if (!headers.has("X-Profile-Id")) {
+    headers.set("X-Profile-Id", getVisitorProfileId());
+  }
   try {
-    response = await fetch(`${import.meta.env.VITE_API_BASE_URL ?? ""}${path}`, init);
+    response = await fetch(`${import.meta.env.VITE_API_BASE_URL ?? ""}${path}`, {
+      ...init,
+      headers,
+    });
   } catch {
     throw new Error("Unable to reach ApplyPilot. Check your connection and try again.");
   }
   if (!response.ok) {
     const message = response.status === 404
       ? "That item is not available. Refresh and try again."
-      : response.status === 422 || response.status === 400
-        ? "Please check the information and try again."
-        : "ApplyPilot couldn't complete that request. Please try again.";
+      : response.status === 429
+        ? "Too many requests. Please wait a moment and try again."
+        : response.status === 422 || response.status === 400
+          ? "Please check the information and try again."
+          : "ApplyPilot couldn't complete that request. Please try again.";
     throw new Error(message);
   }
   try {

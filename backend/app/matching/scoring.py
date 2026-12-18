@@ -540,14 +540,33 @@ def _profile_hash(profile: Profile, profile_skill_rows: Sequence[ProfileSkill]) 
     return hashlib.sha256(serialized.encode()).hexdigest()
 
 
-def profile_hash_for(db: Session, profile: Profile) -> str:
-    """Return a cache key covering structured profile data and evidence-linked skills."""
+def profile_skills_hash_for(db: Session, profile: Profile) -> str:
+    """Return a cache key covering only canonical skills and source terms for visitors."""
     rows = db.scalars(
         select(ProfileSkill)
         .where(ProfileSkill.profile_id == profile.id)
         .order_by(ProfileSkill.skill_canonical)
     ).all()
-    return _profile_hash(profile, rows)
+    parsed = ProfileSchema.model_validate(profile.parsed_json)
+    content = {
+        "skills": [
+            {
+                "canonical": skill.canonical,
+                "source_terms": sorted(skill.source_terms),
+            }
+            for skill in sorted(parsed.skills, key=lambda item: item.canonical)
+        ],
+        "profile_skills": [row.skill_canonical for row in rows],
+    }
+    serialized = json.dumps(content, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(serialized.encode()).hexdigest()
+
+
+def profile_cache_hash_for(db: Session, profile: Profile) -> str:
+    """Return full profile hash for owner, or skills-only hash for visitor profiles."""
+    if profile.is_owner:
+        return profile_hash_for(db, profile)
+    return profile_skills_hash_for(db, profile)
 
 
 def _candidate_set_hash(
@@ -621,12 +640,23 @@ def job_content_hashes(db: Session, jobs: Sequence[Job]) -> dict[int, str]:
     }
 
 
+def profile_hash_for(db: Session, profile: Profile) -> str:
+    """Return a cache key covering structured profile data and evidence-linked skills."""
+    rows = db.scalars(
+        select(ProfileSkill)
+        .where(ProfileSkill.profile_id == profile.id)
+        .order_by(ProfileSkill.skill_canonical)
+    ).all()
+    return _profile_hash(profile, rows)
+
+
 def compute_profile_matches(
     db: Session,
     profile: Profile,
     *,
     settings: Settings | None = None,
     job_ids: set[int] | None = None,
+    skip_semantic: bool = False,
 ) -> list[MatchComputation]:
     """Compute components for selected TECH jobs, while preserving corpus semantics."""
     config = settings or get_settings()
@@ -654,43 +684,51 @@ def compute_profile_matches(
         row.skill_canonical: row.idf_weight
         for row in db.scalars(select(SkillStats)).all()
     }
-    skill_vectors = {
-        entry.canonical: entry.embedding
-        for entry in taxonomy_entries
-        if entry.embedding is not None
-    }
+    skill_vectors = (
+        {}
+        if skip_semantic
+        else {
+            entry.canonical: entry.embedding
+            for entry in taxonomy_entries
+            if entry.embedding is not None
+        }
+    )
     candidate_skills = _profile_skills(
         profile, profile_skill_rows, parsed_profile, taxonomy
     )
 
-    expected_profile_fingerprint = embedding_fingerprint(
-        config.embedding_model, profile_embedding_text(profile)
-    )
-    profile_vector = (
-        profile.embedding
-        if profile.embedding is not None
-        and profile.embedding_hash == expected_profile_fingerprint
-        else None
-    )
-
+    profile_vector = None
     project_vectors: dict[str, Sequence[float]] = {}
-    project_rows = db.scalars(
-        select(ProfileProjectEmbedding)
-        .where(ProfileProjectEmbedding.profile_id == profile.id)
-        .order_by(ProfileProjectEmbedding.project_id)
-    ).all()
-    project_rows_by_id = {project_row.project_id: project_row for project_row in project_rows}
-    for index, project in enumerate(parsed_profile.projects, start=1):
-        project_id = project.id or f"project-{index}"
-        project_embedding_row = project_rows_by_id.get(project_id)
-        expected_hash = embedding_fingerprint(
-            config.embedding_model, profile_project_text(project)
+    if not skip_semantic:
+        expected_profile_fingerprint = embedding_fingerprint(
+            config.embedding_model, profile_embedding_text(profile)
         )
-        if (
-            project_embedding_row is not None
-            and project_embedding_row.embedding_hash == expected_hash
-        ):
-            project_vectors[project_id] = project_embedding_row.embedding
+        profile_vector = (
+            profile.embedding
+            if profile.embedding is not None
+            and profile.embedding_hash == expected_profile_fingerprint
+            else None
+        )
+
+        project_rows = db.scalars(
+            select(ProfileProjectEmbedding)
+            .where(ProfileProjectEmbedding.profile_id == profile.id)
+            .order_by(ProfileProjectEmbedding.project_id)
+        ).all()
+        project_rows_by_id = {
+            project_row.project_id: project_row for project_row in project_rows
+        }
+        for index, project in enumerate(parsed_profile.projects, start=1):
+            project_id = project.id or f"project-{index}"
+            project_embedding_row = project_rows_by_id.get(project_id)
+            expected_hash = embedding_fingerprint(
+                config.embedding_model, profile_project_text(project)
+            )
+            if (
+                project_embedding_row is not None
+                and project_embedding_row.embedding_hash == expected_hash
+            ):
+                project_vectors[project_id] = project_embedding_row.embedding
 
     grouped_skills: dict[int, dict[str, bool]] = {}
     for skill_row in skill_rows:
@@ -702,14 +740,25 @@ def compute_profile_matches(
     candidate_hash = _candidate_set_hash(jobs, skill_rows)
     raw_semantic: dict[int, float | None] = {}
     best_projects: dict[int, str | None] = {}
-    for job in jobs:
-        similarity, best_project_id = _semantic_similarity(
-            job, profile_vector, project_vectors
-        )
-        raw_semantic[job.id] = similarity
-        best_projects[job.id] = best_project_id
-    semantic_fit_by_job = normalize_semantic_scores(raw_semantic)
-    profile_hash = _profile_hash(profile, profile_skill_rows)
+    semantic_fit_by_job: dict[int, float | None]
+    if skip_semantic:
+        for job in jobs:
+            raw_semantic[job.id] = None
+            best_projects[job.id] = None
+        semantic_fit_by_job = {job.id: None for job in jobs}
+    else:
+        for job in jobs:
+            similarity, best_project_id = _semantic_similarity(
+                job, profile_vector, project_vectors
+            )
+            raw_semantic[job.id] = similarity
+            best_projects[job.id] = best_project_id
+        semantic_fit_by_job = normalize_semantic_scores(raw_semantic)
+    profile_hash = (
+        _profile_hash(profile, profile_skill_rows)
+        if profile.is_owner
+        else profile_skills_hash_for(db, profile)
+    )
     selected_jobs = jobs if job_ids is None else [
         job for job in jobs if job.id in job_ids
     ]

@@ -752,6 +752,22 @@
 - Updated `backend/app/matching/explanations.py`, `scripts/seed_demo.py`, `data/demo_embeddings.json`, `frontend/src/api.ts`, `frontend/src/App.tsx`, and `frontend/src/style.css` to remove all verified/unverified badges and label `evidence_refs` as optional "Where I used it" notes.
 - Added and applied Alembic migration `0016_remove_verification_status` to strip `verification_status` from stored `profiles.parsed_json` while keeping all 61 skills and updating `matches.profile_hash` in place (3,297/3,297 matches current; `labels` untouched).
 - Updated tests in `backend/tests/test_profile.py` and `backend/tests/test_matching_api.py`; running full backend and frontend checks next.
+- Validation: Ruff passed, mypy passed (70 source files), pytest passed (242 unit tests, 1 integration deselected), frontend lint, Vitest (7 tests), and Vite build passed.
+
+### Step 3 - Normalize skills on every write (complete)
+- Added cached `get_skill_normalizer()`, `canonical_names()`, and `alias_lookup()` in `backend/app/extraction/taxonomy.py`.
+- Added `normalize_profile_skills()` and `MAX_PROFILE_SKILLS = 100` in `backend/app/profile/schema.py`, integrated into `ProfileSchema` (`PUT /profile`), `ProfileParser` (resume parse), and `GET /profile/taxonomy`. Variant spellings (`numpy`, `NumPy`, `Numpy`) merge into one canonical skill, unknown skills stay as custom skills (`is_custom=True`), and profiles exceeding 100 skills return HTTP 422 (or truncate to 100 on PDF parse).
+- Updated `frontend/src/api.ts`, `frontend/src/App.tsx`, and `frontend/src/style.css` with taxonomy `<datalist>` autocomplete, blur normalization, `"Not in our skill list, so it won't match jobs."` inline notes for custom skills, and a 100-skill cap indicator.
+- Regenerated `data/demo_embeddings.json` (`is_custom` field) and added 3 tests in `backend/tests/test_profile.py`.
+- Validation: Ruff passed, mypy passed (70 source files), pytest passed (245 unit tests, 1 integration deselected), frontend lint, Vitest (7 tests), and Vite build passed.
+
+### Step 4 - Individual anonymous visitor profiles and abuse limits (complete)
+- Added `backend/app/profile/visitor.py` (`resolve_profile_user_id`, `get_or_create_profile`, `sync_profile_skills`, `reset_visitor_profile`, `cleanup_inactive_visitor_profiles`, `DEMO_SAMPLE_PROFILE_DATA`).
+- Added migration `0017_visitor_profiles` (`profiles.is_owner`, `created_ip`, `last_active_at`, and per-profile `match_recompute_status` keyed by `profile_id`), preserving existing owner profile (`phase2a-profile-seed`), its 3,297 matches, and evaluation tables.
+- Keyed `/profile`, `/profile/resume`, `/profile/sample`, `/profile/reset`, `/jobs`, `/jobs/{id}`, `/matches/*`, `/dashboard*`, and `/applications*` by caller's `X-Profile-Id` UUID (defaulting to owner in local dev when omitted; requiring valid UUID in `PUBLIC_DEMO=true` and rejecting malformed IDs with HTTP 400).
+- Added cheap visitor matching (`skip_semantic=True`, `profile_skills_hash_for`, TECH jobs only, no embedding model or LLM) in `scoring.py` and `recompute.py`.
+- Replaced Phase 6 read-only public-demo middleware in `backend/app/api/main.py` with per-IP + per-profile sliding-window rate limits, profile-scoped write allowlist in `PUBLIC_DEMO=true`, max profiles per IP per day (`MAX_PROFILES_PER_IP_PER_DAY=20`), and 14-day inactive visitor cleanup (`lifespan` + `scripts/cleanup_visitors.py`).
+- Updated `frontend/src/api.ts`, `frontend/src/App.tsx`, and `frontend/src/style.css` to persist a UUID in `localStorage`, send `X-Profile-Id` on every request, show empty-profile onboarding (`"Upload your resume (PDF) or add your skills"` + `"Load sample profile"`), add `"Reset my profile"`, and display the 14-day anonymity footer note.
 
 ## Phase 6 - Public demo hardening
 

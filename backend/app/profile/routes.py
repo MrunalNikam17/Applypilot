@@ -1,12 +1,13 @@
-"""GET and PUT endpoints for the local candidate profile."""
+"""GET, PUT, resume upload, sample, and reset endpoints for visitor/owner profiles."""
+
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.db.models import Profile, ProfileSkill
+from app.db.models import Profile
 from app.db.session import get_db
 from app.extraction.llm_client import LLMClient
 from app.extraction.taxonomy import get_skill_normalizer
@@ -24,8 +25,15 @@ from app.profile.parser import (
     extract_pdf_text,
 )
 from app.profile.schema import ProfileSchema
+from app.profile.visitor import (
+    DEFAULT_PROFILE_USER_ID,
+    DEMO_SAMPLE_PROFILE_DATA,
+    get_or_create_profile,
+    reset_visitor_profile,
+    sync_profile_skills,
+)
 
-DEFAULT_PROFILE_USER_ID = "phase2a-profile-seed"
+__all__ = ["DEFAULT_PROFILE_USER_ID", "router"]
 
 router = APIRouter(prefix="/profile", tags=["profile"])
 
@@ -61,12 +69,39 @@ async def _read_bounded_pdf_body(request: Request) -> bytes:
     return bytes(body)
 
 
+def _save_and_recompute(
+    db: Session,
+    background_tasks: BackgroundTasks,
+    profile: Profile,
+    profile_data: ProfileSchema,
+    raw_resume_text: str,
+) -> ProfileSchema:
+    profile.raw_resume_text = raw_resume_text
+    profile.parsed_json = profile_data.model_dump(mode="json")
+    profile.last_active_at = datetime.now(UTC)
+    db.flush()
+    sync_profile_skills(db, profile, profile_data)
+    db.flush()
+    run_id = schedule_match_recompute(db, profile.id)
+    background_tasks.add_task(
+        run_profile_match_recompute,
+        profile.id,
+        get_background_engine(db),
+        run_id,
+    )
+    return profile_data
+
+
 @router.get("", response_model=ProfileSchema)
-def get_profile(db: Session = Depends(get_db)) -> ProfileSchema:
-    """Return the single local profile, or 404 when it has not been created."""
-    profile = db.scalar(select(Profile).where(Profile.user_id == DEFAULT_PROFILE_USER_ID))
-    if profile is None:
-        raise HTTPException(status_code=404, detail="Profile not found.")
+def get_profile(request: Request, db: Session = Depends(get_db)) -> ProfileSchema:
+    """Return the caller's profile, creating an empty visitor profile on first use."""
+    profile = get_or_create_profile(
+        db,
+        request,
+        create_visitor=True,
+        settings=get_settings(),
+    )
+    db.commit()
     return ProfileSchema.model_validate(profile.parsed_json)
 
 
@@ -81,6 +116,38 @@ async def upload_profile_resume(
     return await put_profile(request, background_tasks, db, use_llm)
 
 
+@router.post("/sample", response_model=ProfileSchema)
+def load_sample_profile(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> ProfileSchema:
+    """Copy the fictitious demo profile into the caller's profile and recompute matches."""
+    profile = get_or_create_profile(
+        db,
+        request,
+        create_visitor=True,
+        settings=get_settings(),
+    )
+    sample = ProfileSchema.model_validate(DEMO_SAMPLE_PROFILE_DATA)
+    return _save_and_recompute(db, background_tasks, profile, sample, "")
+
+
+@router.post("/reset", response_model=ProfileSchema)
+def reset_profile(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> ProfileSchema:
+    """Reset the caller's profile to empty and clear its matches."""
+    profile = get_or_create_profile(
+        db,
+        request,
+        create_visitor=True,
+        settings=get_settings(),
+    )
+    return reset_visitor_profile(db, profile)
+
+
 @router.put("", response_model=ProfileSchema)
 async def put_profile(
     request: Request,
@@ -88,13 +155,8 @@ async def put_profile(
     db: Session = Depends(get_db),
     use_llm: bool = Query(default=False),
 ) -> ProfileSchema:
-    """Replace the profile from JSON, or extract it from a raw application/pdf body."""
+    """Replace the caller's profile from JSON, or extract it from an application/pdf body."""
     settings = get_settings()
-    if settings.public_demo and not settings.public_profile_editing_enabled:
-        raise HTTPException(
-            status_code=403,
-            detail="Profile editing is disabled on this public demo.",
-        )
     if use_llm and settings.public_demo and not settings.public_llm_enabled:
         raise HTTPException(
             status_code=403,
@@ -135,34 +197,11 @@ async def put_profile(
             detail="Use application/json or application/pdf for profile updates.",
         )
 
-    profile = db.scalar(select(Profile).where(Profile.user_id == DEFAULT_PROFILE_USER_ID))
-    if profile is None:
-        profile = Profile(
-            user_id=DEFAULT_PROFILE_USER_ID,
-            raw_resume_text=raw_resume_text,
-            parsed_json=profile_data.model_dump(mode="json"),
-        )
-        db.add(profile)
-    else:
-        profile.raw_resume_text = raw_resume_text
-        profile.parsed_json = profile_data.model_dump(mode="json")
-    db.flush()
-    db.execute(delete(ProfileSkill).where(ProfileSkill.profile_id == profile.id))
-    for skill in {item.canonical: item for item in profile_data.skills}.values():
-        db.add(
-            ProfileSkill(
-                profile_id=profile.id,
-                skill_canonical=skill.canonical,
-                level="unassessed",
-                evidence_refs=skill.evidence_refs,
-            )
-        )
-    db.flush()
-    run_id = schedule_match_recompute(db, profile.id)
-    background_tasks.add_task(
-        run_profile_match_recompute,
-        profile.id,
-        get_background_engine(db),
-        run_id,
+    profile = get_or_create_profile(
+        db,
+        request,
+        create_visitor=True,
+        create_owner=True,
+        settings=settings,
     )
-    return profile_data
+    return _save_and_recompute(db, background_tasks, profile, profile_data, raw_resume_text)
