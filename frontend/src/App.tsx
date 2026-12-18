@@ -9,6 +9,7 @@ import {
   type MatchStatus,
   type Profile,
   type SkillGap,
+  type SkillTaxonomy,
 } from "./api";
 import { MatchBadge } from "./components/MatchBadge";
 
@@ -65,6 +66,7 @@ function App() {
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [gaps, setGaps] = useState<SkillGap[]>([]);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [taxonomy, setTaxonomy] = useState<SkillTaxonomy | null>(null);
   const [profileError, setProfileError] = useState("");
   const [applications, setApplications] = useState<Application[]>([]);
   const [trackerFilter, setTrackerFilter] = useState("");
@@ -162,6 +164,9 @@ function App() {
       setProfileError("");
       api<Profile>("/profile").then(setProfile)
         .catch((error: unknown) => setProfileError(error instanceof Error ? error.message : "Could not load profile."));
+      if (taxonomy === null) {
+        api<SkillTaxonomy>("/profile/taxonomy").then(setTaxonomy).catch(() => undefined);
+      }
     } else if (page === "tracker") {
       const filter = trackerFilter ? `?status=${trackerFilter}` : "";
       api<{ items: Application[] }>(`/applications${filter}`).then((result) => setApplications(result.items))
@@ -213,12 +218,49 @@ function App() {
     }
   };
 
+  const normalizeSkillName = (raw: string): { canonical: string; isCustom: boolean } => {
+    const trimmed = raw.trim();
+    if (!trimmed || !taxonomy) return { canonical: trimmed, isCustom: false };
+    const cleaned = trimmed.toLowerCase().replace(/[\s_-]+/g, " ");
+    const mapped = taxonomy.aliases[cleaned] ?? taxonomy.aliases[trimmed];
+    if (mapped) return { canonical: mapped, isCustom: false };
+    if (taxonomy.skills.includes(trimmed)) return { canonical: trimmed, isCustom: false };
+    return { canonical: trimmed, isCustom: true };
+  };
+
   const updateSkill = (index: number, key: "canonical" | "evidence_refs", value: string) => {
     if (!profile) return;
     const skills = [...profile.skills];
+    if (key === "canonical") {
+      const normalized = normalizeSkillName(value);
+      skills[index] = {
+        ...skills[index],
+        canonical: value,
+        is_custom: value.trim() ? normalized.isCustom : false,
+      };
+    } else {
+      skills[index] = {
+        ...skills[index],
+        evidence_refs: value.trim() ? [value] : [],
+      };
+    }
+    setProfile({ ...profile, skills });
+  };
+
+  const normalizeSkillAt = (index: number) => {
+    if (!profile) return;
+    const current = profile.skills[index];
+    if (!current) return;
+    const { canonical, isCustom } = normalizeSkillName(current.canonical);
+    if (!canonical) return;
+    const skills = [...profile.skills];
     skills[index] = {
-      ...skills[index],
-      [key]: key === "evidence_refs" ? (value.trim() ? [value] : []) : value,
+      ...current,
+      canonical,
+      source_terms: canonical !== current.canonical.trim() && !current.source_terms.includes(current.canonical.trim())
+        ? [...current.source_terms, current.canonical.trim()]
+        : current.source_terms,
+      is_custom: isCustom,
     };
     setProfile({ ...profile, skills });
   };
@@ -361,15 +403,19 @@ function App() {
           <div className="content-card upload-card"><div><h2>Import your resume</h2><p className="muted">{publicDemo ? "Resume uploads are disabled on the public demo." : "PDF only. Parsed details are editable before you use them."}</p></div>
             {!publicDemo && <label className="button secondary upload-button">Upload PDF<input type="file" accept="application/pdf,.pdf" onChange={(event) => void uploadResume(event.target.files?.[0])} /></label>}
           </div>
-          <div className="content-card"><div className="section-heading"><div><h2>Skills</h2><p className="muted">{publicDemo ? "The shared fictitious profile is read-only." : "Every skill in your profile counts equally toward matching. Optionally note where you used it."}</p></div>
-            {!publicDemo && <button className="button secondary" onClick={() => setProfile({ ...profile, skills: [...profile.skills, { canonical: "", source_terms: [], evidence_refs: [] }] })}>+ Add skill</button>}</div>
-            {profile.skills.length === 0 ? <EmptyLine text={publicDemo ? "No skills are listed in the fictitious profile." : "No skills yet. Add them or upload a resume."} /> : <div className="skill-editor">{profile.skills.map((skill, index) =>
-              publicDemo
+          <div className="content-card"><div className="section-heading"><div><h2>Skills ({profile.skills.length} / 100)</h2><p className="muted">{publicDemo ? "The shared fictitious profile is read-only." : "Every skill in your profile counts equally toward matching. Optionally note where you used it."}</p></div>
+            {!publicDemo && <button className="button secondary" disabled={profile.skills.length >= 100} onClick={() => setProfile({ ...profile, skills: [...profile.skills, { canonical: "", source_terms: [], evidence_refs: [], is_custom: false }] })}>+ Add skill</button>}</div>
+            {taxonomy && <datalist id="skills-taxonomy-options">{taxonomy.skills.map((name) => <option key={name} value={name} />)}</datalist>}
+            {profile.skills.length >= 100 && <p className="muted">Maximum 100 skills per profile reached.</p>}
+            {profile.skills.length === 0 ? <EmptyLine text={publicDemo ? "No skills are listed in the fictitious profile." : "No skills yet. Add them or upload a resume."} /> : <div className="skill-editor">{profile.skills.map((skill, index) => {
+              const isCustom = Boolean(skill.canonical.trim()) && (skill.is_custom || (taxonomy ? normalizeSkillName(skill.canonical).isCustom : false));
+              return publicDemo
                 ? <div className="skill-edit-row" key={index}><div><span className="eyebrow">Skill</span><strong>{skill.canonical}</strong></div><div><span className="eyebrow">Where I used it</span><strong>{skill.evidence_refs.join(", ") || "Optional"}</strong></div></div>
-                : <div className="skill-edit-row" key={index}><label>Skill<input value={skill.canonical} onChange={(event) => updateSkill(index, "canonical", event.target.value)} placeholder="e.g. Python" /></label>
+                : <div className="skill-edit-row" key={index}><label>Skill<input list="skills-taxonomy-options" value={skill.canonical} onChange={(event) => updateSkill(index, "canonical", event.target.value)} onBlur={() => normalizeSkillAt(index)} placeholder="e.g. Python" />{isCustom && <small className="custom-skill-note">Not in our skill list, so it won&apos;t match jobs.</small>}</label>
                   <label>Where I used it (optional)<input value={skill.evidence_refs.join(", ")} onChange={(event) => updateSkill(index, "evidence_refs", event.target.value)} placeholder="e.g. YouTubeRAG project, internship" /></label>
                   <button className="icon-button" aria-label={`Remove ${skill.canonical || "skill"}`} onClick={() => setProfile({ ...profile, skills: profile.skills.filter((_, itemIndex) => itemIndex !== index) })}>×</button>
-                </div>)}</div>}
+                </div>;
+            })}</div>}
           </div>
           <div className="content-card"><h2>Experience & projects</h2><div className="record-grid">
             {[...profile.experience.map((record) => ({ record, kind: "Experience" })), ...profile.projects.map((record) => ({ record, kind: "Project" }))].map(({ record, kind }, index) =>

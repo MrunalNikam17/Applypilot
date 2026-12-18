@@ -10,8 +10,8 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from app.extraction.llm_client import LLMClient, LLMClientError
-from app.extraction.taxonomy import SkillNormalizer
-from app.profile.schema import ProfileSchema, ProfileSkillSchema
+from app.extraction.taxonomy import SkillNormalizer, get_skill_normalizer
+from app.profile.schema import ProfileSchema, ProfileSkillSchema, normalize_profile_skills
 
 MAX_RESUME_PDF_BYTES = 5 * 1024 * 1024
 MAX_RESUME_PDF_PAGES = 100
@@ -104,17 +104,18 @@ class ProfileParser:
         normalizer: SkillNormalizer | None = None,
         llm_client: LLMClient | None = None,
     ) -> None:
-        self.normalizer = normalizer or SkillNormalizer.from_yaml()
+        self.normalizer = normalizer or get_skill_normalizer()
         self.llm_client = llm_client
 
     def parse_rule_based(self, text: str) -> ProfileSchema:
         """Retain recognized sections and canonicalize skills without inventing evidence."""
         if not text.strip():
             raise ProfileParseError("Resume text is empty.")
-        skills = [
+        raw_skills = [
             ProfileSkillSchema(canonical=canonical)
             for canonical in self.normalizer.extract_from_text(text)
         ]
+        skills = normalize_profile_skills(raw_skills, self.normalizer, truncate=True)
         return ProfileSchema(sections=split_resume_sections(text), skills=skills)
 
     async def parse_text(self, text: str, *, use_llm: bool = False) -> ProfileSchema:
@@ -147,5 +148,15 @@ class ProfileParser:
         if not result["skills"]:
             result["skills"] = [
                 skill.model_dump(mode="python") for skill in rule_profile.skills
+            ]
+        else:
+            parsed_skills = [
+                ProfileSkillSchema.model_validate(item) for item in result["skills"]
+            ]
+            result["skills"] = [
+                skill.model_dump(mode="python")
+                for skill in normalize_profile_skills(
+                    parsed_skills, self.normalizer, truncate=True
+                )
             ]
         return ProfileSchema.model_validate(result)

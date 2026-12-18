@@ -1,7 +1,7 @@
 """GET and PUT endpoints for the local candidate profile."""
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -9,6 +9,7 @@ from app.core.config import get_settings
 from app.db.models import Profile, ProfileSkill
 from app.db.session import get_db
 from app.extraction.llm_client import LLMClient
+from app.extraction.taxonomy import get_skill_normalizer
 from app.matching.recompute import (
     get_background_engine,
     run_profile_match_recompute,
@@ -27,6 +28,23 @@ from app.profile.schema import ProfileSchema
 DEFAULT_PROFILE_USER_ID = "phase2a-profile-seed"
 
 router = APIRouter(prefix="/profile", tags=["profile"])
+
+
+class SkillTaxonomyResponse(BaseModel):
+    """Canonical skill list and alias map for autocomplete and custom-skill hints."""
+
+    skills: list[str]
+    aliases: dict[str, str]
+
+
+@router.get("/taxonomy", response_model=SkillTaxonomyResponse)
+def get_profile_taxonomy() -> SkillTaxonomyResponse:
+    """Return canonical taxonomy skills and aliases for UI autocomplete."""
+    normalizer = get_skill_normalizer()
+    return SkillTaxonomyResponse(
+        skills=normalizer.canonical_names(),
+        aliases=normalizer.alias_lookup(),
+    )
 
 
 async def _read_bounded_pdf_body(request: Request) -> bytes:

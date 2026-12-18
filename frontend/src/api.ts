@@ -65,6 +65,12 @@ export interface Skill {
   canonical: string;
   source_terms: string[];
   evidence_refs: string[];
+  is_custom?: boolean;
+}
+
+export interface SkillTaxonomy {
+  skills: string[];
+  aliases: Record<string, string>;
 }
 
 export interface Profile {

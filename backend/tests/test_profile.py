@@ -266,3 +266,46 @@ def test_pdf_put_persists_raw_text(api_client: TestClient) -> None:
         assert "Python" in profile.raw_resume_text
     finally:
         db.close()
+
+
+def test_put_profile_normalizes_and_deduplicates_skills_and_marks_custom(
+    api_client: TestClient,
+) -> None:
+    response = api_client.put(
+        "/profile",
+        json={
+            "skills": [
+                {"canonical": "numpy", "evidence_refs": ["notebook"]},
+                {"canonical": "NumPy", "evidence_refs": []},
+                {"canonical": "Numpy", "evidence_refs": ["ML project"]},
+                {"canonical": "MyCustomTool", "evidence_refs": ["homework"]},
+            ]
+        },
+    )
+    assert response.status_code == 200
+    skills = response.json()["skills"]
+    assert len(skills) == 2
+    assert skills[0]["canonical"] == "NumPy"
+    assert skills[0]["is_custom"] is False
+    assert skills[0]["evidence_refs"] == ["notebook", "ML project"]
+    assert skills[1]["canonical"] == "MyCustomTool"
+    assert skills[1]["is_custom"] is True
+
+
+def test_put_profile_enforces_100_skill_cap(api_client: TestClient) -> None:
+    response = api_client.put(
+        "/profile",
+        json={"skills": [{"canonical": f"CustomSkill{i}"} for i in range(101)]},
+    )
+    assert response.status_code == 422
+    assert "100" in response.text
+
+
+def test_get_profile_taxonomy_returns_canonical_skills_and_aliases(
+    api_client: TestClient,
+) -> None:
+    response = api_client.get("/profile/taxonomy")
+    assert response.status_code == 200
+    payload = response.json()
+    assert "NumPy" in payload["skills"]
+    assert payload["aliases"]["numpy"] == "NumPy"

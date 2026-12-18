@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -279,6 +280,20 @@ class SkillNormalizer:
         """Return category for a canonical skill."""
         entry = self._by_canonical.get(canonical)
         return entry.category if entry else None
+
+    def canonical_names(self) -> list[str]:
+        """Return sorted canonical skill names."""
+        return sorted(self._by_canonical.keys())
+
+    def alias_lookup(self) -> dict[str, str]:
+        """Return cleaned lowercase/compact alias lookup mapping to canonical skill names."""
+        return dict(self._lookup)
+
+
+@lru_cache(maxsize=1)
+def get_skill_normalizer() -> SkillNormalizer:
+    """Return cached SkillNormalizer loaded from configured taxonomy YAML."""
+    return SkillNormalizer.from_yaml()
 
 
 def seed_taxonomy_db(db: Session, normalizer: SkillNormalizer | None = None) -> int:
