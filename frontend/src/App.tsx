@@ -122,14 +122,7 @@ function App() {
     return () => window.clearInterval(timer);
   }, [pollMatchStatus]);
 
-  useEffect(() => {
-    if (previousMatchState.current === "running" && matchStatus.state === "done") {
-      void loadJobs();
-    }
-    previousMatchState.current = matchStatus.state;
-  }, [loadJobs, matchStatus.state]);
-
-  const openJob = async (id: number) => {
+  const openJob = useCallback(async (id: number) => {
     setSelected(null);
     setDetailError("");
     setDetailLoading(true);
@@ -143,7 +136,17 @@ function App() {
     } finally {
       setDetailLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (previousMatchState.current === "running" && matchStatus.state === "done") {
+      void loadJobs();
+      if (selected !== null) {
+        void openJob(selected.job_id);
+      }
+    }
+    previousMatchState.current = matchStatus.state;
+  }, [loadJobs, matchStatus.state, openJob, selected]);
 
   useEffect(() => {
     setPageError("");
@@ -215,8 +218,7 @@ function App() {
     const skills = [...profile.skills];
     skills[index] = {
       ...skills[index],
-      [key]: key === "evidence_refs" ? value.split(",").map((part) => part.trim()).filter(Boolean) : value,
-      verification_status: key === "evidence_refs" && value.trim() ? "verified" : skills[index].verification_status,
+      [key]: key === "evidence_refs" ? (value.trim() ? [value] : []) : value,
     };
     setProfile({ ...profile, skills });
   };
@@ -230,7 +232,7 @@ function App() {
         body: JSON.stringify(profile),
       });
       setProfile(saved);
-      setNotice("Profile updated.");
+      setNotice("Profile updated. Updating your matches...");
       void pollMatchStatus();
     } catch (error) {
       setProfileError(error instanceof Error ? error.message : "Could not save profile.");
@@ -247,7 +249,7 @@ function App() {
         body: file,
       });
       setProfile(parsed);
-      setNotice("Resume parsed. Review and save your profile.");
+      setNotice("Resume parsed and saved. Updating your matches...");
       void pollMatchStatus();
     } catch (error) {
       setProfileError(error instanceof Error ? error.message : "Could not parse resume.");
@@ -359,14 +361,13 @@ function App() {
           <div className="content-card upload-card"><div><h2>Import your resume</h2><p className="muted">{publicDemo ? "Resume uploads are disabled on the public demo." : "PDF only. Parsed details are editable before you use them."}</p></div>
             {!publicDemo && <label className="button secondary upload-button">Upload PDF<input type="file" accept="application/pdf,.pdf" onChange={(event) => void uploadResume(event.target.files?.[0])} /></label>}
           </div>
-          <div className="content-card"><div className="section-heading"><div><h2>Skills</h2><p className="muted">{publicDemo ? "The shared fictitious profile is read-only." : "Add evidence links from a project or experience record."}</p></div>
-            {!publicDemo && <button className="button secondary" onClick={() => setProfile({ ...profile, skills: [...profile.skills, { canonical: "", source_terms: [], evidence_refs: [], verification_status: "unverified" }] })}>+ Add skill</button>}</div>
+          <div className="content-card"><div className="section-heading"><div><h2>Skills</h2><p className="muted">{publicDemo ? "The shared fictitious profile is read-only." : "Every skill in your profile counts equally toward matching. Optionally note where you used it."}</p></div>
+            {!publicDemo && <button className="button secondary" onClick={() => setProfile({ ...profile, skills: [...profile.skills, { canonical: "", source_terms: [], evidence_refs: [] }] })}>+ Add skill</button>}</div>
             {profile.skills.length === 0 ? <EmptyLine text={publicDemo ? "No skills are listed in the fictitious profile." : "No skills yet. Add them or upload a resume."} /> : <div className="skill-editor">{profile.skills.map((skill, index) =>
               publicDemo
-                ? <div className="skill-edit-row" key={`${index}-${skill.canonical}`}><div><span className="eyebrow">Skill</span><strong>{skill.canonical}</strong></div><div><span className="eyebrow">Evidence record IDs</span><strong>{skill.evidence_refs.join(", ") || "None"}</strong></div><span className={`verification ${skill.verification_status}`}>{skill.verification_status === "verified" ? "Evidence linked" : "Unverified"}</span></div>
-                : <div className="skill-edit-row" key={`${index}-${skill.canonical}`}><label>Skill<input value={skill.canonical} onChange={(event) => updateSkill(index, "canonical", event.target.value)} placeholder="e.g. Python" /></label>
-                  <label>Evidence record IDs<input value={skill.evidence_refs.join(", ")} onChange={(event) => updateSkill(index, "evidence_refs", event.target.value)} placeholder="e.g. project-1, experience-2" /></label>
-                  <span className={`verification ${skill.verification_status}`}>{skill.verification_status === "verified" ? "Evidence linked" : "Unverified"}</span>
+                ? <div className="skill-edit-row" key={index}><div><span className="eyebrow">Skill</span><strong>{skill.canonical}</strong></div><div><span className="eyebrow">Where I used it</span><strong>{skill.evidence_refs.join(", ") || "Optional"}</strong></div></div>
+                : <div className="skill-edit-row" key={index}><label>Skill<input value={skill.canonical} onChange={(event) => updateSkill(index, "canonical", event.target.value)} placeholder="e.g. Python" /></label>
+                  <label>Where I used it (optional)<input value={skill.evidence_refs.join(", ")} onChange={(event) => updateSkill(index, "evidence_refs", event.target.value)} placeholder="e.g. YouTubeRAG project, internship" /></label>
                   <button className="icon-button" aria-label={`Remove ${skill.canonical || "skill"}`} onClick={() => setProfile({ ...profile, skills: profile.skills.filter((_, itemIndex) => itemIndex !== index) })}>×</button>
                 </div>)}</div>}
           </div>
@@ -407,7 +408,7 @@ function JobDetailView({ detail, readOnly, onSave }: { detail: JobDetail; readOn
     <div className="explanation-box"><span className="eyebrow">WHY THIS MATCH</span><p>{detail.explanation || "No explanation is available for this role."}</p></div>
     <div className="detail-columns">
       <section><h3><span className="skill-icon matched">✓</span> Skills in your profile</h3>{matched.length ? matched.map((skill, index) =>
-        <div className="skill-detail matched-skill" key={`${skill.canonical}-${index}`}><strong>{skill.canonical}</strong>{skill.evidence_refs?.length ? <span>Evidence: {skill.evidence_refs.join(", ")}</span> : <span>Profile evidence not linked</span>}</div>) : <EmptyLine text="No matched required skills were found." />}</section>
+        <div className="skill-detail matched-skill" key={`${skill.canonical}-${index}`}><strong>{skill.canonical}</strong>{skill.evidence_refs?.length ? <span>Used in: {skill.evidence_refs.join(", ")}</span> : <span>In your profile</span>}</div>) : <EmptyLine text="No matched required skills were found." />}</section>
       <section><h3><span className="skill-icon missing">−</span> Skills to build</h3>{missing.length ? missing.map((skill, index) =>
         <div className="skill-detail missing-skill" key={`${skill.canonical}-${index}`}><strong>{skill.canonical}</strong><span>Not listed in your profile</span></div>) : <EmptyLine text="No missing required skills." />}</section>
     </div>

@@ -738,6 +738,21 @@
 - Added public-demo rate-limit, profile-editing, PDF-only, and 5 MB upload-safety tests.
 - Validation: Ruff passed; mypy passed (70 source files); pytest passed (238 tests); frontend lint passed; Vitest passed (7 tests); Vite build passed.
 
+## Profile skill matching & multi-visitor demo pass
+
+### Step 1 - Diagnose and fix stale-match NumPy bug (complete)
+- Diagnosed against live PostgreSQL (`jobs=4732`, `profiles=1`, `labels=100`): profile `phase2a-profile-seed` (`updated_at=2026-12-18T08:29:27Z`) had 61 rule-extracted skills including `NumPy`, `Python`, and `Machine Learning` (all with `evidence_refs=[]` and `verification_status='unverified'`), while `MatchRecomputeStatus` ran 3,297 jobs until `08:30:17Z` (~50s).
+- Verified on Job `1495` (Waymo) and Job `1641` (Stripe) that unverified/evidence-less `NumPy` matched cleanly once recompute committed (`cause (a)` and `cause (d)` ruled out; `cause (b)` stale matches during/after the 50s recompute window confirmed, plus missing write-time normalization `cause (c)` deferred to Step 3).
+- Fixed `GET /jobs/{job_id}` (`backend/app/matching/routes.py`) to immediately recompute a stale TECH job detail on read, scoped `job_content_hashes` in `compute_profile_matches` to `selected_jobs`, and updated `frontend/src/App.tsx` so `selected` job detail refreshes when background recompute transitions `running -> done` and resume upload reports that saving/recompute started.
+- Added regression tests in `backend/tests/test_matching_api.py` (`test_add_numpy_to_profile_recomputes_and_lists_numpy_in_matched_skills`, `test_stale_job_detail_refreshes_immediately_even_while_recompute_is_pending`).
+- Validation: Ruff passed, mypy passed (69 source files), pytest passed (243 unit tests, 1 integration deselected), frontend TypeScript lint, Vitest (7 tests), and Vite build passed.
+
+### Step 2 - Remove verified/unverified completely (complete)
+- Removed `verification_status` and both evidence-validation rules (`mark_skills_without_evidence_unverified`, `validate_skill_evidence_references`) from `backend/app/profile/schema.py`; `evidence_refs` now accepts optional free-text "Where I used it" notes without matching experience/project IDs.
+- Updated `backend/app/matching/explanations.py`, `scripts/seed_demo.py`, `data/demo_embeddings.json`, `frontend/src/api.ts`, `frontend/src/App.tsx`, and `frontend/src/style.css` to remove all verified/unverified badges and label `evidence_refs` as optional "Where I used it" notes.
+- Added and applied Alembic migration `0016_remove_verification_status` to strip `verification_status` from stored `profiles.parsed_json` while keeping all 61 skills and updating `matches.profile_hash` in place (3,297/3,297 matches current; `labels` untouched).
+- Updated tests in `backend/tests/test_profile.py` and `backend/tests/test_matching_api.py`; running full backend and frontend checks next.
+
 ## Phase 6 - Public demo hardening
 
 ### Step 1 - Read-only public demo (complete)

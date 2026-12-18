@@ -600,6 +600,17 @@ async def get_job_detail(
         match.profile_hash != profile_hash
         or match.weights_version != weights_version
     )
+    if is_stale and job.is_tech:
+        refreshed = compute_profile_matches(
+            db,
+            profile,
+            settings=settings,
+            job_ids={job_id},
+        )
+        if refreshed:
+            persist_match_computations(db, profile.id, refreshed)
+            db.refresh(match)
+            is_stale = False
     taxonomy_rows = db.scalars(select(SkillsTaxonomy)).all()
     taxonomy = {entry.canonical: entry for entry in taxonomy_rows}
     explanation = await get_or_generate_match_explanation(

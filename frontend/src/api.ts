@@ -65,7 +65,6 @@ export interface Skill {
   canonical: string;
   source_terms: string[];
   evidence_refs: string[];
-  verification_status: "verified" | "unverified";
 }
 
 export interface Profile {

@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
-
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 
 class EducationRecord(BaseModel):
@@ -41,18 +39,11 @@ class ProjectRecord(BaseModel):
 
 
 class ProfileSkillSchema(BaseModel):
-    """Canonical profile skill and evidence links."""
+    """Canonical profile skill and optional free-text usage notes."""
 
     canonical: str = Field(min_length=1, max_length=128)
     source_terms: list[str] = Field(default_factory=list)
     evidence_refs: list[str] = Field(default_factory=list)
-    verification_status: Literal["verified", "unverified"] = "verified"
-
-    @model_validator(mode="after")
-    def mark_skills_without_evidence_unverified(self) -> ProfileSkillSchema:
-        if not self.evidence_refs:
-            self.verification_status = "unverified"
-        return self
 
 
 class ProfileSchema(BaseModel):
@@ -63,19 +54,3 @@ class ProfileSchema(BaseModel):
     projects: list[ProjectRecord] = Field(default_factory=list)
     skills: list[ProfileSkillSchema] = Field(default_factory=list)
     sections: dict[str, str] = Field(default_factory=dict)
-
-    @model_validator(mode="after")
-    def validate_skill_evidence_references(self) -> ProfileSchema:
-        record_ids = {record.id for record in self.experience if record.id is not None}
-        record_ids.update(record.id for record in self.projects if record.id is not None)
-        unknown_refs = {
-            evidence_ref
-            for skill in self.skills
-            for evidence_ref in skill.evidence_refs
-            if evidence_ref not in record_ids
-        }
-        if unknown_refs:
-            raise ValueError(
-                "Skill evidence references must identify an experience or project record."
-            )
-        return self

@@ -102,26 +102,26 @@ def test_split_resume_sections_handles_common_heading_aliases() -> None:
     }
 
 
-def test_rule_parser_marks_unreferenced_skills_unverified() -> None:
+def test_rule_parser_extracts_skills_without_verification_flag() -> None:
     parsed = ProfileParser().parse_rule_based(
         "Skills\nPython, FastAPI\nProjects\nBuilt APIs with Python and FastAPI."
     )
     skills = {skill.canonical: skill for skill in parsed.skills}
     assert {"Python", "FastAPI"} <= skills.keys()
-    assert all(skill.verification_status == "unverified" for skill in skills.values())
+    assert not hasattr(skills["Python"], "verification_status")
     assert all(not skill.evidence_refs for skill in skills.values())
 
 
-def test_profile_skill_with_evidence_is_not_marked_unverified() -> None:
-    skill = ProfileSkillSchema(canonical="Python", evidence_refs=["project_1"])
-    assert skill.verification_status == "verified"
-
-
-def test_profile_schema_rejects_unknown_skill_evidence_ids() -> None:
-    with pytest.raises(ValueError, match="must identify an experience or project"):
-        ProfileSchema(
-            skills=[ProfileSkillSchema(canonical="Python", evidence_refs=["missing"])]
-        )
+def test_profile_schema_accepts_free_text_evidence_notes_without_matching_ids() -> None:
+    profile = ProfileSchema(
+        skills=[
+            ProfileSkillSchema(canonical="Python", evidence_refs=["Built YouTubeRAG project"]),
+            ProfileSkillSchema(canonical="NumPy", evidence_refs=[]),
+        ]
+    )
+    assert len(profile.skills) == 2
+    assert profile.skills[0].evidence_refs == ["Built YouTubeRAG project"]
+    assert "verification_status" not in profile.skills[0].model_dump()
 
 
 def test_extract_pdf_text_reads_text_based_resume() -> None:
@@ -188,7 +188,7 @@ def test_put_json_profile_then_get_profile(api_client: TestClient) -> None:
         "skills": [
             {
                 "canonical": "Python",
-                "evidence_refs": ["experience_1"],
+                "evidence_refs": ["Used in backend internship"],
             }
         ],
     }
@@ -196,7 +196,8 @@ def test_put_json_profile_then_get_profile(api_client: TestClient) -> None:
     get_response = api_client.get("/profile")
     assert put_response.status_code == 200
     assert get_response.status_code == 200
-    assert get_response.json()["skills"][0]["verification_status"] == "verified"
+    assert get_response.json()["skills"][0]["evidence_refs"] == ["Used in backend internship"]
+    assert "verification_status" not in get_response.json()["skills"][0]
 
 
 def test_put_pdf_profile_extracts_and_stores_resume(api_client: TestClient) -> None:
@@ -206,7 +207,7 @@ def test_put_pdf_profile_extracts_and_stores_resume(api_client: TestClient) -> N
         headers={"content-type": "application/pdf"},
     )
     assert response.status_code == 200
-    assert response.json()["skills"][0]["verification_status"] == "unverified"
+    assert "verification_status" not in response.json()["skills"][0]
 
 
 def test_put_profile_rejects_unsupported_content_type(api_client: TestClient) -> None:

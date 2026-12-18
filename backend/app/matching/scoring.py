@@ -710,12 +710,11 @@ def compute_profile_matches(
         best_projects[job.id] = best_project_id
     semantic_fit_by_job = normalize_semantic_scores(raw_semantic)
     profile_hash = _profile_hash(profile, profile_skill_rows)
-    content_hashes = job_content_hashes(db, jobs)
-    computations: list[MatchComputation] = []
-
     selected_jobs = jobs if job_ids is None else [
         job for job in jobs if job.id in job_ids
     ]
+    content_hashes = job_content_hashes(db, selected_jobs)
+    computations: list[MatchComputation] = []
     for job in selected_jobs:
         skill_status = grouped_skills.get(job.id, {})
         required = sorted(skill for skill, is_required in skill_status.items() if is_required)

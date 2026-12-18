@@ -159,14 +159,11 @@ def _template_explanation(components: Mapping[str, Any]) -> str:
         )
         if refs:
             first = (
-                f"Your profile has documented evidence for {', '.join(sorted(set(matched)))} "
+                f"Your profile documents {', '.join(sorted(set(matched)))} "
                 f"through {', '.join(refs)}."
             )
         else:
-            first = (
-                f"Your profile lists {', '.join(sorted(set(matched)))} without linked evidence "
-                "references."
-            )
+            first = f"Your profile lists {', '.join(sorted(set(matched)))}."
     elif required_missing:
         first = (
             f"The required skills {', '.join(sorted(set(required_missing)))} are not evidenced "

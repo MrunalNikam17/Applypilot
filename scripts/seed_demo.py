@@ -63,13 +63,11 @@ PROFILE_DATA: dict[str, Any] = {
             "canonical": "Python",
             "source_terms": ["Python 3"],
             "evidence_refs": ["project-analytics"],
-            "verification_status": "verified",
         },
         {
             "canonical": "SQL",
             "source_terms": [],
             "evidence_refs": ["project-analytics"],
-            "verification_status": "verified",
         },
     ],
     "sections": {},

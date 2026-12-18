@@ -289,7 +289,6 @@ def test_profile_update_schedules_and_completes_match_recompute(
                 "canonical": "Python",
                 "source_terms": ["py"],
                 "evidence_refs": [],
-                "verification_status": "unverified",
             }
         ],
     }
@@ -349,7 +348,6 @@ def test_jobs_keep_stale_matches_visible_during_profile_recompute(
                     "canonical": "Go",
                     "source_terms": [],
                     "evidence_refs": [],
-                    "verification_status": "unverified",
                 }
             ],
         },
@@ -484,7 +482,7 @@ def test_profile_get_and_put_json(
 
     assert current.status_code == 200
     assert updated.status_code == 200
-    assert updated.json()["skills"][0]["verification_status"] == "unverified"
+    assert "verification_status" not in updated.json()["skills"][0]
 
 
 def test_profile_resume_upload_parses_pdf_into_editable_profile(
@@ -599,3 +597,138 @@ def test_application_duplicate_is_rejected(
 
     assert client.post("/applications", json={"job_id": 1}).status_code == 201
     assert client.post("/applications", json={"job_id": 1}).status_code == 409
+
+
+def test_add_numpy_to_profile_recomputes_and_lists_numpy_in_matched_skills(
+    matching_client: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, factory = matching_client
+    with factory() as db:
+        db.add_all(
+            [
+                SkillsTaxonomy(canonical="NumPy", aliases=[], category="data_eng"),
+                SkillStats(
+                    skill_canonical="NumPy",
+                    tech_job_count=1,
+                    total_tech_jobs=2,
+                    idf_weight=1.5,
+                ),
+            ]
+        )
+        numpy_job = Job(
+            source="test",
+            external_id="numpy-job",
+            company="ML Labs",
+            title="ML Intern",
+            description_raw="Requires Python and NumPy.",
+            location="Remote",
+            is_tech=True,
+            remote_type="remote",
+            role_type="intern",
+            seniority="intern",
+            domain="ai_ml",
+            min_exp=0.0,
+            url="https://example.test/jobs/numpy",
+            dedupe_hash="numpy-job",
+            embedding=[0.0, 1.0] + [0.0] * 382,
+        )
+        db.add(numpy_job)
+        db.flush()
+        db.add_all(
+            [
+                JobSkill(
+                    job_id=numpy_job.id, skill_canonical="Python", required=True, source="rule"
+                ),
+                JobSkill(
+                    job_id=numpy_job.id, skill_canonical="NumPy", required=True, source="rule"
+                ),
+            ]
+        )
+        db.commit()
+        numpy_job_id = numpy_job.id
+
+    assert client.post("/matches/compute").status_code == 200
+    before = client.get(f"/jobs/{numpy_job_id}").json()
+    assert [s["canonical"] for s in before["components"]["missing_skills"]] == ["NumPy"]
+
+    updated = client.put(
+        "/profile",
+        json={
+            "education": [],
+            "experience": [],
+            "projects": [],
+            "sections": {},
+            "skills": [
+                {"canonical": "Python", "source_terms": [], "evidence_refs": []},
+                {"canonical": "NumPy", "source_terms": [], "evidence_refs": []},
+            ],
+        },
+    )
+    assert updated.status_code == 200
+    assert client.get("/matches/status").json()["state"] == "done"
+
+    after = client.get(f"/jobs/{numpy_job_id}").json()
+    matched_names = [s["canonical"] for s in after["components"]["matched_skills"]]
+    missing_names = [s["canonical"] for s in after["components"]["missing_skills"]]
+    assert "NumPy" in matched_names
+    assert "NumPy" not in missing_names
+
+
+def test_stale_job_detail_refreshes_immediately_even_while_recompute_is_pending(
+    matching_client: tuple[TestClient, sessionmaker[Session]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.profile.routes as profile_routes
+
+    client, factory = matching_client
+    with factory() as db:
+        db.add_all(
+            [
+                SkillsTaxonomy(canonical="NumPy", aliases=[], category="data_eng"),
+                SkillStats(
+                    skill_canonical="NumPy",
+                    tech_job_count=1,
+                    total_tech_jobs=2,
+                    idf_weight=1.5,
+                ),
+            ]
+        )
+        numpy_job = Job(
+            source="test",
+            external_id="numpy-stale-job",
+            company="ML Labs",
+            title="ML Intern",
+            description_raw="Requires NumPy.",
+            location="Remote",
+            is_tech=True,
+            remote_type="remote",
+            role_type="intern",
+            seniority="intern",
+            domain="ai_ml",
+            min_exp=0.0,
+            url="https://example.test/jobs/numpy-stale",
+            dedupe_hash="numpy-stale-job",
+        )
+        db.add(numpy_job)
+        db.flush()
+        db.add(JobSkill(job_id=numpy_job.id, skill_canonical="NumPy", required=True, source="rule"))
+        db.commit()
+        numpy_job_id = numpy_job.id
+
+    assert client.post("/matches/compute").status_code == 200
+    monkeypatch.setattr(profile_routes, "run_profile_match_recompute", lambda *_args: None)
+
+    assert (
+        client.put(
+            "/profile",
+            json={
+                "skills": [{"canonical": "NumPy", "source_terms": [], "evidence_refs": []}],
+            },
+        ).status_code
+        == 200
+    )
+
+    detail = client.get(f"/jobs/{numpy_job_id}").json()
+    assert detail["is_stale"] is False
+    assert [s["canonical"] for s in detail["components"]["matched_skills"]] == ["NumPy"]
+    assert detail["components"]["missing_skills"] == []
