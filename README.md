@@ -1,10 +1,5 @@
 # ApplyPilot
 
-## Live demo
-
-Live demo: **[PLACEHOLDER - add deployed Netlify URL](https://example.com)**
-
-Deployment instructions: [docs/DEPLOY.md](docs/DEPLOY.md)
 
 ApplyPilot is a skill-grounded job search and application tracker. It compares a candidate profile with required job skills, explains the match with evidence, and keeps eligibility separate from skill match. It does not submit applications or claim skills on the candidate's behalf.
 
