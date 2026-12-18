@@ -1,6 +1,6 @@
 # Deploy ApplyPilot
 
-This guide deploys the backend on Render, the frontend on Netlify, and PostgreSQL with pgvector on Neon. The public demo profile is fictitious and profile editing is disabled.
+This guide deploys the backend on Render, the frontend on Netlify, and PostgreSQL with pgvector on Neon. The public demo uses only the fictitious profile and is read-only: profile edits/uploads, tracker writes, and match recomputation are disabled.
 
 ## 1. Create accounts
 
@@ -38,10 +38,13 @@ Required production variables:
 - `PUBLIC_DEMO=true`
 - `PUBLIC_PROFILE_EDITING_ENABLED=false`
 - `PUBLIC_LLM_ENABLED=false`
+- `RATE_LIMIT_REQUESTS_PER_MINUTE=60`
 - `EMBEDDING_MODEL=BAAI/bge-small-en-v1.5`
 - `EMBEDDING_DIM=384`
 
 Optional secrets such as `LLM_API_KEY` or ingestion API keys must be set in Render only and must remain unset for the public demo.
+
+The public demo image does not install the embedding model or any optional LLM/ingestion secret. It uses the checked-in precomputed vectors and the fictitious profile seed.
 
 ## 4. Run migrations and seed manually
 

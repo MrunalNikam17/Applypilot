@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Generator
+from typing import cast
 
 import pytest
+import scripts.seed_demo as seed_demo_module
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -16,6 +19,8 @@ from app.core.config import Settings
 from app.db.base import Base
 from app.db.models import Profile
 from app.db.session import get_db
+from app.extraction.llm_client import LLMClient
+from app.matching.explanations import generate_grounded_explanation_with_source
 from app.profile.routes import DEFAULT_PROFILE_USER_ID
 
 
@@ -84,6 +89,75 @@ def test_public_profile_editing_is_disabled(public_client: TestClient) -> None:
         json={"skills": [], "sections": {}, "experience": [], "projects": [], "education": []},
     )
     assert response.status_code == 403
+
+
+def test_public_demo_blocks_all_state_changing_endpoints(
+    public_client: TestClient,
+) -> None:
+    mutations = [
+        ("POST", "/applications", {"job_id": 1}),
+        ("PATCH", "/applications/1", {"status": "applied"}),
+        ("POST", "/matches/compute", None),
+        ("POST", "/matches/recompute", None),
+        ("PUT", "/profile", {"skills": []}),
+        ("POST", "/profile/resume", None),
+    ]
+
+    for method, path, payload in mutations:
+        response = public_client.request(method, path, json=payload)
+        assert response.status_code == 403
+        assert "read-only" in response.text
+
+
+def test_public_demo_explanation_never_calls_llm() -> None:
+    class UnexpectedLLM:
+        is_configured = True
+
+        async def complete_json(self, **kwargs: object) -> object:
+            del kwargs
+            raise AssertionError("Public demo must not call an LLM.")
+
+    settings = Settings(
+        _env_file=None,
+        public_demo=True,
+        public_llm_enabled=False,
+    )
+    result = asyncio.run(
+        generate_grounded_explanation_with_source(
+            {
+                "matched_skills": [{"canonical": "Python", "required": True}],
+                "missing_skills": [],
+                "required_skill_coverage": 1.0,
+                "level_fit": 0.8,
+                "location_fit": 1.0,
+            },
+            {},
+            llm_client=cast(LLMClient, UnexpectedLLM()),
+            settings=settings,
+        )
+    )
+
+    assert result[1] == "template"
+
+
+def test_normal_demo_seed_does_not_load_embedding_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_load(*args: object, **kwargs: object) -> object:
+        del args, kwargs
+        raise AssertionError("Normal demo seeding must not load Sentence Transformers.")
+
+    monkeypatch.setattr(seed_demo_module, "load_embedding_model", unexpected_load)
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    with factory() as db:
+        assert seed_demo_module.seed_demo(db) is True
+    engine.dispose()
 
 
 def test_profile_upload_is_pdf_only_and_bounded(public_client: TestClient) -> None:

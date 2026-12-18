@@ -737,3 +737,20 @@
 - Added coverage-band threshold tests and word-level eligibility tests.
 - Added public-demo rate-limit, profile-editing, PDF-only, and 5 MB upload-safety tests.
 - Validation: Ruff passed; mypy passed (70 source files); pytest passed (238 tests); frontend lint passed; Vitest passed (7 tests); Vite build passed.
+
+## Phase 6 - Public demo hardening
+
+### Step 1 - Read-only public demo (complete)
+- Added a public-demo middleware that rejects every state-changing HTTP method before route handling.
+- Profile editing and resume uploads remain disabled, and the frontend no longer exposes profile edit/add/remove controls or upload actions.
+- Tracker save/update controls and match recomputation actions are hidden from the public demo UI.
+- The public demo continues to read only the fixed fictitious profile ID.
+
+### Step 2 - Public-safety confirmation (complete)
+- Confirmed the in-process per-client rate limiter returns HTTP 429 after the configured request limit.
+- Confirmed the profile upload route remains PDF-only and enforces the 5 MB limit in private/local mode.
+- Confirmed public explanations use deterministic templates and never call the configured LLM.
+- Confirmed normal demo seeding reads checked-in precomputed vectors and never loads Sentence Transformers.
+- Confirmed `.env` is ignored and Docker build context excludes environment files and secret-like files.
+- Added explicit `RATE_LIMIT_REQUESTS_PER_MINUTE=60` to the Render blueprint.
+- Validation: targeted public/profile tests passed (23); non-integration suite passed (241); frontend lint, build, and Vitest passed; Docker image built and inspected with no `.env`, secret environment keys, real secret values, or Sentence Transformers package.

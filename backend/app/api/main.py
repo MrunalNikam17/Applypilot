@@ -48,6 +48,29 @@ class PublicRateLimitMiddleware(BaseHTTPMiddleware):
         return response
 
 
+class PublicReadOnlyMiddleware(BaseHTTPMiddleware):
+    """Reject state-changing requests on public demo deployments."""
+
+    def __init__(self, app: object, public_demo: bool) -> None:
+        super().__init__(app)  # type: ignore[arg-type]
+        self.public_demo = public_demo
+
+    async def dispatch(
+        self,
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        if (
+            self.public_demo
+            and request.method not in {"GET", "HEAD", "OPTIONS"}
+        ):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "This public demo is read-only."},
+            )
+        return await call_next(request)
+
+
 def create_app() -> FastAPI:
     """Create the API application and mount its routers."""
     settings = get_settings()
@@ -83,6 +106,10 @@ def create_app() -> FastAPI:
     application.add_middleware(
         PublicRateLimitMiddleware,
         requests_per_minute=settings.rate_limit_requests_per_minute,
+    )
+    application.add_middleware(
+        PublicReadOnlyMiddleware,
+        public_demo=settings.public_demo,
     )
     application.add_api_route(
         "/health",

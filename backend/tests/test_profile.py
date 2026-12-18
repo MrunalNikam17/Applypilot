@@ -214,6 +214,18 @@ def test_put_profile_rejects_unsupported_content_type(api_client: TestClient) ->
     assert response.status_code == 415
 
 
+def test_put_pdf_rejects_content_length_over_5_mb(api_client: TestClient) -> None:
+    response = api_client.put(
+        "/profile",
+        content=b"x",
+        headers={
+            "content-type": "application/pdf",
+            "content-length": "5242881",
+        },
+    )
+    assert response.status_code == 413
+
+
 def test_put_profile_rejects_invalid_json_schema(api_client: TestClient) -> None:
     response = api_client.put(
         "/profile",
