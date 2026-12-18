@@ -26,7 +26,10 @@ def main() -> int:
     base_url = args.base_url.rstrip("/")
     failures = 0
 
-    with httpx.Client(timeout=30.0) as client:
+    with httpx.Client(
+        timeout=30.0,
+        headers={"X-Profile-Id": "00000000-0000-4000-8000-000000000001"},
+    ) as client:
         if not check("GET /health", "GET", f"{base_url}/health", client):
             failures += 1
 

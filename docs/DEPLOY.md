@@ -1,6 +1,6 @@
 # Deploy ApplyPilot
 
-This guide deploys the backend on Render, the frontend on Netlify, and PostgreSQL with pgvector on Neon. The public demo uses only the fictitious profile and is read-only: profile edits/uploads, tracker writes, and match recomputation are disabled.
+This guide deploys the backend on Render, the frontend on Netlify, and PostgreSQL with pgvector on Neon. In public mode (`PUBLIC_DEMO=true`), each visitor gets an anonymous profile keyed by a browser-generated `X-Profile-Id` UUID, can edit their own profile, upload a PDF resume, track applications, and run coverage-only matching, and inactive visitor profiles are automatically deleted after 14 days.
 
 ## 1. Create accounts
 
@@ -36,9 +36,11 @@ Required production variables:
 - `CORS_ALLOWED_ORIGINS`: exact comma-separated frontend origins.
 - `ENVIRONMENT=production`
 - `PUBLIC_DEMO=true`
-- `PUBLIC_PROFILE_EDITING_ENABLED=false`
 - `PUBLIC_LLM_ENABLED=false`
 - `RATE_LIMIT_REQUESTS_PER_MINUTE=60`
+- `RATE_LIMIT_PER_PROFILE_PER_MINUTE=60`
+- `MAX_PROFILES_PER_IP_PER_DAY=20`
+- `VISITOR_PROFILE_TTL_DAYS=14`
 - `EMBEDDING_MODEL=BAAI/bge-small-en-v1.5`
 - `EMBEDDING_DIM=384`
 
@@ -70,7 +72,6 @@ This real-posting option is capped at 500 and preserves original posting URLs an
 2. Use `netlify.toml`; base is `frontend`, build is `npm ci && npm run build`, publish is `dist`.
 3. Set the build-time environment variable:
    - `VITE_API_BASE_URL=https://your-render-service.onrender.com`
-   - `VITE_PUBLIC_DEMO=true`
 4. Deploy.
 5. Copy the final Netlify origin and set it exactly in Render's `CORS_ALLOWED_ORIGINS`.
 6. Redeploy the Render backend after changing CORS.

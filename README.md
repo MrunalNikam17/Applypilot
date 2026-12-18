@@ -57,15 +57,21 @@ The Vite development server proxies API requests to `http://localhost:8000`.
 ## What you can do
 
 - Search TECH roles by keyword, location, work style, seniority, and target-domain filter; sort by skill match or recency.
-- Open job details to review matched and missing required skills, project evidence, bonus skills, eligibility, an explanation, and the original posting.
+- Open job details to review matched and missing required skills, optional "Where I used it" notes, bonus skills, eligibility, an explanation, and the original posting.
 - See a coarse **Skill match** band: Strong, Moderate, or Low. The tooltip exposes the rough calibrated percentage; a missing score displays **Not enough data**.
-- Edit profile skills and evidence links, flag unverified skills, and parse a PDF resume into an editable profile.
+- Edit profile skills with taxonomy autocomplete (up to 100 skills), parse a PDF resume (max 5 MB), load a sample profile, or reset your profile.
 - Review band distribution and demand-ranked skill gaps.
 - Save roles to the application tracker, set status, and add notes.
 
+## How profiles and privacy work
+
+- **Anonymous visitor profiles**: On your first visit, the browser generates a random UUID, stores it in `localStorage`, and sends it in the `X-Profile-Id` header on every API request. No login is required, and no endpoint can read or modify another visitor's profile.
+- **Local development default**: When running locally (`PUBLIC_DEMO=false`) without an `X-Profile-Id` header, the backend defaults to the seeded owner profile (`phase2a-profile-seed`).
+- **Privacy & retention**: Uploaded PDF resumes (PDF-only, max 5 MB) are parsed in memory and never stored as files on disk. Visitor profiles are stored anonymously and automatically deleted after **14 days** of inactivity (`VISITOR_PROFILE_TTL_DAYS=14`). Public deployments keep `PUBLIC_LLM_ENABLED=false` (explanations use safe templates).
+
 ## Evaluation results
 
-These are the current required-skill `match_pct` results copied from [docs/eval_results.md](docs/eval_results.md). The mapping is a rough display scale, not a probability.
+These are the current required-skill `match_pct` results copied from [docs/eval_results.md](docs/eval_results.md). **Important**: these evaluation numbers were measured on the **owner's profile and 100 human labels** and do **not** apply to anonymous visitors' profiles. The mapping is a rough display scale, not a probability.
 
 | Metric | Value | n |
 |---|---:|---:|

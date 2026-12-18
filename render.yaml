@@ -10,10 +10,16 @@ services:
         value: production
       - key: PUBLIC_DEMO
         value: "true"
-      - key: PUBLIC_PROFILE_EDITING_ENABLED
-        value: "false"
       - key: PUBLIC_LLM_ENABLED
         value: "false"
+      - key: RATE_LIMIT_REQUESTS_PER_MINUTE
+        value: "60"
+      - key: RATE_LIMIT_PER_PROFILE_PER_MINUTE
+        value: "60"
+      - key: MAX_PROFILES_PER_IP_PER_DAY
+        value: "20"
+      - key: VISITOR_PROFILE_TTL_DAYS
+        value: "14"
       - key: RATE_LIMIT_REQUESTS_PER_MINUTE
         value: "60"
       - key: EMBEDDING_MODEL

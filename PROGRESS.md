@@ -768,6 +768,16 @@
 - Added cheap visitor matching (`skip_semantic=True`, `profile_skills_hash_for`, TECH jobs only, no embedding model or LLM) in `scoring.py` and `recompute.py`.
 - Replaced Phase 6 read-only public-demo middleware in `backend/app/api/main.py` with per-IP + per-profile sliding-window rate limits, profile-scoped write allowlist in `PUBLIC_DEMO=true`, max profiles per IP per day (`MAX_PROFILES_PER_IP_PER_DAY=20`), and 14-day inactive visitor cleanup (`lifespan` + `scripts/cleanup_visitors.py`).
 - Updated `frontend/src/api.ts`, `frontend/src/App.tsx`, and `frontend/src/style.css` to persist a UUID in `localStorage`, send `X-Profile-Id` on every request, show empty-profile onboarding (`"Upload your resume (PDF) or add your skills"` + `"Load sample profile"`), add `"Reset my profile"`, and display the 14-day anonymity footer note.
+- Validation: Ruff passed, mypy passed (72 source files), pytest passed (244 unit tests, 1 integration deselected), frontend lint, Vitest (8 tests), and Vite build passed.
+
+### Step 5 - Visitor isolation, normalization, and safety tests (complete)
+- Added `backend/tests/test_visitor_profiles.py` with 8 tests covering: profile isolation and `X-Profile-Id` UUID validation, skill normalization + custom-skill flagging, equal treatment of evidenceless skills without `verification_status`, cheap coverage-only recompute after edit, 100-skill cap enforcement, per-IP daily profile-creation cap (`429`), 14-day inactive visitor cleanup (preserving owner and active visitors), and sample profile + reset onboarding.
+- Made `cleanup_inactive_visitor_profiles()` explicitly delete child rows before deleting `Profile` so cascade cleanup works identically on both PostgreSQL and SQLite.
+- Validation: Ruff passed, mypy passed (72 source files), pytest passed (252 unit tests, 1 integration deselected), frontend lint, Vitest (8 tests), and Vite build passed.
+
+### Step 6 - Docs and deploy files (complete)
+- Updated `README.md` with anonymous `X-Profile-Id` visitor profile behavior, the 14-day inactivity deletion privacy note, and a clarification that evaluation metrics were measured on the owner profile and labels rather than visitor profiles.
+- Updated `docs/DEPLOY.md`, `render.yaml`, `netlify.toml`, and `scripts/smoke_test.py` for `RATE_LIMIT_PER_PROFILE_PER_MINUTE`, `MAX_PROFILES_PER_IP_PER_DAY`, `VISITOR_PROFILE_TTL_DAYS`, removal of `PUBLIC_PROFILE_EDITING_ENABLED` / `VITE_PUBLIC_DEMO`, and `X-Profile-Id` header usage.
 
 ## Phase 6 - Public demo hardening
 
